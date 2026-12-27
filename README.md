@@ -91,6 +91,12 @@ repository dedicato: [nik8501/TimerResolution-Gaming](https://github.com/nik8501
 Per quello servono in più le librerie `pystray` e `Pillow`
 (`pip install -r requirements.txt` nel suo repository).
 
+## Donazioni
+
+Questi programmi sono gratuiti per tutti, senza obbligo. Se ti sono utili e
+vuoi lasciare una donazione libera, a tuo piacere, puoi farlo qui:
+[paypal.me/NikkGamers](https://www.paypal.me/NikkGamers). Grazie!
+
 ## Sicurezza
 
 - Analisi e anteprima prima di ogni azione; niente viene cancellato,
