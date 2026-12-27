@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+*-errori.txt
+*-riepilogo.txt

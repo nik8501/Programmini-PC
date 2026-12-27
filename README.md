@@ -1,0 +1,92 @@
+# Programmini PC
+
+Raccolta di utility Python per Windows, con interfaccia grafica in italiano.
+Sono nate per uso personale: menu chiari, scelte sempre dell'utente, analisi
+prima di ogni azione e conferma prima di cancellare, installare o modificare.
+
+## Cosa serve per farli funzionare
+
+- **Windows 10 o 11**
+- **Python 3.9 o superiore** da [python.org](https://www.python.org/downloads/),
+  installato spuntando **"Add python.exe to PATH"**.
+  `tkinter`, usato per le finestre, è incluso nella distribuzione standard.
+- Nessuna libreria esterna da installare: tutti i programmi usano solo la
+  libreria standard di Python.
+- Avvio: **doppio clic** sul file `.pyw` (o `.py`). Se il file si apre come
+  testo, tasto destro → Apri con → Python.
+- Alcune operazioni (pulizia di sistema, riparazioni, driver) chiedono i
+  **privilegi di amministratore**: ogni programma lo dice chiaramente e ha un
+  pulsante per riavviarsi come amministratore. Non serve avviarli sempre così.
+
+## I programmi
+
+### 🎮 Gestore Processi Gaming — `gestore-processi-gaming/`
+Riconosce i launcher gaming (Steam, Battle.net, Epic Games, EA App, Ubisoft
+Connect, GOG Galaxy, Riot, Xbox, Rockstar) e i giochi in esecuzione dalle loro
+cartelle tipiche, e imposta la priorità del processo su **Alta** (mai Tempo
+reale, che può bloccare Windows). Modalità Automatico, avvio con Windows in
+background vicino all'orologio con icona dedicata, clic per aprire e tasto
+destro per chiuderlo. Non tocca i processi di sistema e alla chiusura
+ripristina la priorità normale.
+
+### 🖥️ Test Schermo — `test-schermo/`
+Prove visive a tutto schermo per valutare lo schermo: scie e ghosting di un
+quadrato in movimento, leggibilità del testo in movimento, fluidità e
+fotogrammi al secondo reali, colori e pixel morti, gradini di grigio e neri.
+Mostra risoluzione e Hz rilevati. Non modifica nessuna impostazione.
+Nota: il vero tempo di risposta in millisecondi si misura solo con un sensore
+ottico; queste prove mostrano ghosting e fluidità, che è ciò che conta giocando.
+
+### 🧹 PC Cleaner Sicuro — `pc-fisso/` e `pc-portatile/`
+Pulizia prudente: prima analizza e mostra quanto spazio si può liberare
+(file temporanei vecchi, rapporti di errore, cache DirectX e shader,
+cache icone, cestino), poi pulisce solo le voci spuntate, con conferma e
+doppia conferma per il cestino. Niente Prefetch, niente pulizia del registro,
+documenti, foto, download e browser mai toccati. La versione portatile usa le
+cache AMD Radeon, quella per PC fisso le cache NVIDIA.
+
+### 🛠️ PC Repair Sicuro — `pc-fisso/` e `pc-portatile/`
+Riparazioni Windows una alla volta, ognuna spiegata e confermata: punto di
+ripristino, DISM (controllo e riparazione separati), SFC, cache icone con
+riavvio di Explorer, reset sicuro di Windows Update e dello Store, rete.
+Prima delle operazioni delicate propone il punto di ripristino.
+
+### 🔄 PC Update Driver Suite — `pc-fisso/` e `pc-portatile/`
+Prima elenca l'hardware presente e i driver installati (versione e data),
+poi cerca i driver proposti da Windows Update mostrando versione installata e
+proposta con entrambe le date, senza campi vuoti e senza proporre come nuovi
+i file di riconoscimento chipset con data fittizia 1968. Aggiornamenti dei
+programmi installati tramite winget, scelti e confermati uno alla volta.
+La versione per PC fisso include la scheda GPU NVIDIA e il pulsante per la
+pagina ufficiale della scheda madre ASUS ROG; quella portatile la scheda GPU
+AMD e la pagina ufficiale AMD.
+
+### 🧺 Pulizia PC Portatile — `pulizia-portatile/`
+Prima versione della pulizia per portatile: analisi con righe grandi
+selezionabili una per voce, pulizia solo delle voci spuntate, controllo dei
+programmi all'avvio con consigli (mai disattivati in automatico) e sezione
+"Potenzia il PC" con extra sicuri e reversibili.
+
+### ⏱️ TimerResolution Gaming
+Il programmino che imposta la risoluzione del timer di sistema Windows a
+0,50 ms per il gaming, con icona nell'area di notifica, vive nel suo
+repository dedicato: [nik8501/TimerResolution-Gaming](https://github.com/nik8501/TimerResolution-Gaming).
+Per quello servono in più le librerie `pystray` e `Pillow`
+(`pip install -r requirements.txt` nel suo repository).
+
+## Sicurezza
+
+- Analisi e anteprima prima di ogni azione; niente viene cancellato,
+  installato o disattivato in automatico.
+- Solo fonti ufficiali per driver e aggiornamenti (Windows Update, NVIDIA,
+  AMD, ASUS, winget).
+- Nessun dato viene inviato a nessuno: i programmi lavorano solo sul PC.
+- Usali a tuo rischio: prima delle operazioni delicate crea un punto di
+  ripristino, come i programmi stessi propongono.
+
+## Diritti
+
+© 2026 nik8501. Tutti i diritti riservati.
+Puoi scaricare e usare questi programmi per uso personale.
+Non è consentito modificarli, ridistribuirli o pubblicarli altrove senza
+il permesso scritto dell'autore.

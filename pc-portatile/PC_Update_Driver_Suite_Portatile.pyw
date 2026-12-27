@@ -1,0 +1,1386 @@
+"""
+PC Update & Driver Suite Sicura - Portatile Windows 11
+- Nessuna elevazione automatica e nessuna scansione all'avvio.
+- Aggiornamenti identificati con UpdateID + revisione, non solo titolo.
+- Esiti onesti: un aggiornamento fallito resta in elenco e non viene
+  contato come completato.
+- Solo fonti ufficiali: Windows Update, AMD, produttore del portatile, winget (Microsoft).
+- Niente installazioni in parallelo tra schede.
+Richiede solo Python 3 con tkinter (libreria standard).
+"""
+
+import ctypes
+import datetime
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import urllib.parse
+import urllib.request
+import webbrowser
+import xml.etree.ElementTree as ET
+from tkinter import messagebox, ttk
+
+AMD_DRIVERS_URL = "https://www.amd.com/en/support/download/drivers.html"
+
+RESULT_CODES = {
+    0: "non avviato", 1: "in corso", 2: "riuscito",
+    3: "riuscito solo in parte", 4: "fallito", 5: "annullato",
+}
+
+_log_queue = queue.Queue()
+
+
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def log_file_path():
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    folder = os.path.join(base, "PCUpdateDriverSuiteSicura")
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        folder = os.path.expanduser("~")
+    return os.path.join(folder, "log.txt")
+
+
+def log(msg):
+    line = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
+    _log_queue.put(line)
+    try:
+        path = log_file_path()
+        if os.path.exists(path) and os.path.getsize(path) > 1024 * 1024:
+            os.replace(path, path + ".old")  # rotazione semplice
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def open_official_url(url):
+    """Apre solo URL https su domini ufficiali noti, tramite webbrowser."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return False
+    host = (parsed.hostname or "").lower()
+    allowed = ("amd.com", "microsoft.com")
+    if parsed.scheme != "https" or not any(
+            host == d or host.endswith("." + d) for d in allowed):
+        log(f"URL non aperto perché non ufficiale: {url}")
+        return False
+    webbrowser.open(url)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# PowerShell: errori JSON costruiti con ConvertTo-Json, stderr catturato
+# ---------------------------------------------------------------------------
+def run_powershell(script, timeout=300, heartbeat=None, timeout_message=None):
+    full = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+            "$OutputEncoding=[System.Text.Encoding]::UTF8;" + script)
+    proc = subprocess.Popen(
+        ["powershell", "-NoProfile", "-NonInteractive",
+         "-ExecutionPolicy", "Bypass", "-Command", full],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        encoding="utf-8", errors="replace",
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    start = time.monotonic()
+    last_hb = start
+    while True:
+        if proc.poll() is not None:
+            out, err = proc.communicate(timeout=10)
+            out = (out or "").strip()
+            if not out and err and err.strip():
+                raise RuntimeError(err.strip()[:500])
+            return out
+        now = time.monotonic()
+        if now - start > timeout:
+            proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except Exception:
+                pass
+            raise TimeoutError(timeout_message or (
+                f"Tempo massimo superato ({timeout} secondi). "
+                "Attenzione: l'operazione di Windows potrebbe comunque "
+                "continuare in sottofondo: non spegnere il PC e controlla "
+                "in Impostazioni > Windows Update."))
+        if heartbeat and now - last_hb >= 20:
+            last_hb = now
+            log(f"{heartbeat} (trascorsi {int(now - start)}s, Windows sta lavorando…)")
+        time.sleep(0.5)
+
+
+def parse_ps_json(raw):
+    if not raw:
+        return []
+    data = json.loads(raw)
+    if isinstance(data, dict) and "error" in data:
+        raise RuntimeError(str(data["error"]))
+    if isinstance(data, dict):
+        return [data]
+    return data
+
+
+def ps_search_updates(update_type, online=True):
+    if online:
+        try:
+            cached = ps_search_updates(update_type, online=False)
+            if cached:
+                log("Proposte lette dalla cache di Windows Update "
+                    "(dati gia' scaricati dal sistema).")
+                return cached
+        except Exception:
+            pass
+    script = r"""
+try {
+  $session = New-Object -ComObject Microsoft.Update.Session
+  $searcher = $session.CreateUpdateSearcher()
+  $searcher.Online = __ONLINE__
+  try { $searcher.ServerSelection = 2 } catch {}
+  $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+  $updates = @()
+  foreach ($u in $result.Updates) {
+    if ([string]$u.Type -ne '__TYPE__') { continue }
+    $kb = ""
+    if ($u.KBArticleIDs -and $u.KBArticleIDs.Count -gt 0) { $kb = ($u.KBArticleIDs -join ',') }
+    $sizeMB = 0
+    if ($u.MaxDownloadSize -gt 0) { $sizeMB = [math]::Round($u.MaxDownloadSize / 1MB, 1) }
+    $model = ""
+    $curVer = ""; $newVer = ""; $newDate = ""
+    try { $model = [string]$u.DriverModel } catch {}
+    $hwid = ""
+    try { $hwid = [string]$u.DriverHardwareID } catch {}
+    try { $newVer = [string]$u.DriverVerVersion } catch {}
+    try { if ($u.DriverVerDate) { $newDate = ([datetime]$u.DriverVerDate).ToString("yyyy-MM-dd") } } catch {}
+    $updates += [PSCustomObject]@{
+      Title = [string]$u.Title
+      UpdateID = [string]$u.Identity.UpdateID
+      Revision = [int]$u.Identity.RevisionNumber
+      KB = $kb
+      SizeMB = $sizeMB
+      BrowseOnly = [bool]$u.BrowseOnly
+      EulaAccepted = [bool]$u.EulaAccepted
+      Model = $model
+      HardwareID = $hwid
+      CurrentVersion = $curVer
+      NewVersion = $newVer
+      NewDate = $newDate
+    }
+  }
+  if ($updates.Count -eq 0) { "[]" }
+  else { ConvertTo-Json -InputObject @($updates) -Compress -Depth 4 }
+} catch {
+  ConvertTo-Json -InputObject @{error = $_.Exception.Message} -Compress
+}
+""".replace("__TYPE__", update_type).replace(
+        "__ONLINE__", "$true" if online else "$false")
+    try:
+        raw = run_powershell(
+            script, timeout=240 if online else 60,
+            heartbeat="Ricerca su Windows Update in corso",
+            timeout_message=(
+                "La ricerca su Windows Update non ha risposto in tempo. "
+                "Era solo una ricerca: non è stato installato né "
+                "modificato niente. Riavvia il PC e riprova; se si "
+                "ripete, controlla in Impostazioni > Windows Update "
+                "che non ci sia un aggiornamento bloccato."))
+    except TimeoutError:
+        if not online:
+            raise
+        log("Ricerca online senza risposta: provo la ricerca rapida "
+            "nella cache di Windows Update (dati già scaricati).")
+        return ps_search_updates(update_type, online=False)
+    updates = parse_ps_json(raw)
+    if update_type == "Driver":
+        # Versione installata dall'elenco hardware SetupAPI (veloce,
+        # niente WMI): corrispondenza sul nome del dispositivo.
+        try:
+            installed = scan_installed_hardware()
+        except Exception:
+            installed = []
+        for u in updates:
+            # Windows Update a volte non compila DriverVerVersion:
+            # la versione proposta sta pero' quasi sempre nel titolo
+            # (es. "Intel - Bluetooth - 24.80.0.3"). Se manca anche
+            # li', lo diciamo chiaramente invece di lasciare vuoto.
+            if not (u.get("NewVersion") or "").strip():
+                m = re.search(r"\b\d+(?:\.\d+){2,3}\b",
+                              u.get("Title") or "")
+                if m:
+                    u["NewVersion"] = m.group(0)
+            model = (u.get("Model") or u.get("Title") or "").lower()
+            hwid = (u.get("HardwareID") or "").strip().lower()
+            best = None
+            if hwid:
+                for dev in installed:
+                    if hwid in (dev.get("HardwareIDs") or []):
+                        best = dev
+                        break
+            if best is None:
+                # Codice dispositivo in coda al nome, es. "- A305":
+                # se c'e', deve coincidere, altrimenti niente abbinamento.
+                code_m = re.search(r"-\s*([0-9a-f]{4})\s*$", model)
+                code = code_m.group(1) if code_m else ""
+                def tokens(s):
+                    return {w for w in re.findall(r"[a-z0-9]+", s)
+                            if len(w) > 2 and w not in ("intel", "series")}
+                model_tokens = tokens(model)
+                best_score = 0.0
+                for dev in installed:
+                    name = (dev.get("Name") or "").lower()
+                    if not name:
+                        continue
+                    if code and code not in name:
+                        continue
+                    if name in model or model in name:
+                        best, best_score = dev, 1.0
+                        break
+                    dev_tokens = tokens(name)
+                    if not dev_tokens or not model_tokens:
+                        continue
+                    score = (len(model_tokens & dev_tokens)
+                             / min(len(model_tokens), len(dev_tokens)))
+                    if score > best_score:
+                        best, best_score = dev, score
+                if best_score < 0.85:
+                    best = None
+            if best is not None:
+                u["CurrentVersion"] = best.get("Version") or ""
+                u["CurrentDate"] = best.get("Date") or ""
+            else:
+                u["CurrentVersion"] = ""
+                u["CurrentDate"] = ""
+            if not u["CurrentVersion"] and hwid:
+                # Dispositivi chipset: versione dal registro per
+                # codice hardware, stessa fonte di Gestione dispositivi.
+                version, date = registry_installed_driver(hwid)
+                if version:
+                    u["CurrentVersion"] = version
+                    u["CurrentDate"] = date
+                else:
+                    log("Versione installata non trovata nel registro "
+                        f"per {u.get('Model') or u.get('Title')} "
+                        f"(codice hardware {hwid}).")
+    return updates
+
+
+def ps_install_update(update_id, revision, update_type, label):
+    # Identificazione per UpdateID + revisione, mai per solo titolo.
+    script = r"""
+try {
+  $targetId = '__ID__'
+  $targetRev = __REV__
+  $session = New-Object -ComObject Microsoft.Update.Session
+  $searcher = $session.CreateUpdateSearcher()
+  $result = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='__TYPE__'")
+  $target = $null
+  foreach ($u in $result.Updates) {
+    if ([string]$u.Identity.UpdateID -eq $targetId -and [int]$u.Identity.RevisionNumber -eq $targetRev) {
+      $target = $u; break
+    }
+  }
+  if (-not $target) {
+    ConvertTo-Json -InputObject @{status = 'not_found'} -Compress
+  } else {
+    if (-not $target.EulaAccepted) { $target.AcceptEula() | Out-Null }
+    $col = New-Object -ComObject Microsoft.Update.UpdateColl
+    $col.Add($target) | Out-Null
+    $downloader = $session.CreateUpdateDownloader()
+    $downloader.Updates = $col
+    $dl = $downloader.Download()
+    $installer = $session.CreateUpdateInstaller()
+    $installer.Updates = $col
+    $inst = $installer.Install()
+    ConvertTo-Json -InputObject @{
+      status = 'done'
+      downloadCode = [int]$dl.ResultCode
+      resultCode = [int]$inst.ResultCode
+      rebootRequired = [bool]$inst.RebootRequired
+    } -Compress
+  }
+} catch {
+  ConvertTo-Json -InputObject @{error = $_.Exception.Message} -Compress
+}
+""".replace("__ID__", update_id.replace("'", "''")) \
+   .replace("__REV__", str(int(revision))) \
+   .replace("__TYPE__", update_type)
+    raw = run_powershell(script, timeout=1800,
+                         heartbeat=f"Download/installazione «{label}» in corso")
+    data = parse_ps_json(raw)
+    return data[0] if data else {}
+
+
+def create_restore_point():
+    script = r"""
+try {
+  Checkpoint-Computer -Description 'PC Update Driver Suite Sicura' -RestorePointType 'MODIFY_SETTINGS'
+  ConvertTo-Json -InputObject @{status = 'ok'} -Compress
+} catch {
+  ConvertTo-Json -InputObject @{error = $_.Exception.Message} -Compress
+}
+"""
+    raw = run_powershell(script, timeout=300,
+                         heartbeat="Creazione punto di ripristino in corso")
+    data = parse_ps_json(raw)
+    return bool(data and data[0].get("status") == "ok")
+
+
+def registry_installed_driver(hardware_id):
+    """Versione e data del driver installato dal registro di Windows.
+
+    Cerca il dispositivo per codice hardware (es.
+    PCI\\VEN_8086&DEV_A305) in Enum e legge la chiave Driver.
+    Serve per i dispositivi chipset, che nell'elenco SetupAPI
+    possono risultare senza versione.
+    """
+    import winreg
+    if not hardware_id or "\\" not in hardware_id:
+        return "", ""
+    bus, rest = hardware_id.split("\\", 1)
+    bus = bus.upper()
+    wanted = rest.lower()
+    base = "SYSTEM\\CurrentControlSet\\Enum\\" + bus
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as bus_key:
+            index = 0
+            while True:
+                try:
+                    device = winreg.EnumKey(bus_key, index)
+                except OSError:
+                    break
+                index += 1
+                if not device.lower().startswith(wanted):
+                    continue
+                with winreg.OpenKey(bus_key, device) as dev_key:
+                    sub = 0
+                    while True:
+                        try:
+                            instance = winreg.EnumKey(dev_key, sub)
+                        except OSError:
+                            break
+                        sub += 1
+                        try:
+                            with winreg.OpenKey(dev_key, instance) as inst:
+                                driver_key, _ = winreg.QueryValueEx(
+                                    inst, "Driver")
+                        except OSError:
+                            continue
+                        path = (r"SYSTEM\CurrentControlSet\Control"
+                                "\\Class\\" + str(driver_key))
+                        version = date = ""
+                        try:
+                            with winreg.OpenKey(
+                                    winreg.HKEY_LOCAL_MACHINE, path) as key:
+                                for value_name in ("DriverVersion",
+                                                   "DriverDate"):
+                                    try:
+                                        value, _ = winreg.QueryValueEx(
+                                            key, value_name)
+                                    except OSError:
+                                        value = ""
+                                    if value_name == "DriverVersion":
+                                        version = str(value)
+                                    else:
+                                        parts = str(value).split("-")
+                                        if len(parts) == 3:
+                                            date = (f"{parts[2]}-"
+                                                    f"{parts[0].zfill(2)}-"
+                                                    f"{parts[1].zfill(2)}")
+                                        else:
+                                            date = str(value)
+                        except OSError:
+                            pass
+                        if version:
+                            return version, date
+    except OSError:
+        pass
+    return "", ""
+
+
+def scan_installed_hardware():
+    """Elenco dispositivi presenti e driver installati.
+
+    Usa direttamente l'API dispositivi di Windows (SetupAPI) e il
+    registro per versione/data del driver. Niente PowerShell e
+    niente WMI/CIM: su alcuni PC quelle query restano appese
+    per minuti (prove del 2026-12-26), mentre questa lettura e'
+    immediata ed e' la stessa lista che mostra Gestione dispositivi.
+    """
+    import winreg
+    from ctypes import wintypes
+
+    classi = {"SYSTEM", "MEDIA", "NET", "DISPLAY", "BLUETOOTH",
+              "HDC", "SCSIADAPTER", "USB"}
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                    ("Data3", wintypes.WORD),
+                    ("Data4", ctypes.c_ubyte * 8)]
+
+    class SP_DEVINFO_DATA(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("ClassGuid", GUID),
+                    ("DevInst", wintypes.DWORD),
+                    ("Reserved", ctypes.c_void_p)]
+
+    setupapi = ctypes.windll.setupapi
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    setupapi.SetupDiGetClassDevsW.argtypes = [
+        ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_void_p, wintypes.DWORD]
+    setupapi.SetupDiEnumDeviceInfo.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(SP_DEVINFO_DATA)]
+    setupapi.SetupDiGetDeviceRegistryPropertyW.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(SP_DEVINFO_DATA), wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD)]
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+
+    DIGCF_PRESENT = 0x00000002
+    DIGCF_ALLCLASSES = 0x00000004
+    SPDRP_DEVICEDESC = 0x00000000
+    SPDRP_HARDWAREID = 0x00000001
+    SPDRP_CLASS = 0x00000007
+    SPDRP_DRIVER = 0x00000009
+    SPDRP_MFG = 0x0000000B
+    SPDRP_FRIENDLYNAME = 0x0000000C
+
+    def prop(handle, data, which):
+        needed = wintypes.DWORD(0)
+        setupapi.SetupDiGetDeviceRegistryPropertyW(
+            handle, ctypes.byref(data), which, None, None, 0,
+            ctypes.byref(needed))
+        if needed.value == 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(needed.value // 2 + 1)
+        ok = setupapi.SetupDiGetDeviceRegistryPropertyW(
+            handle, ctypes.byref(data), which, None, buf,
+            needed.value, ctypes.byref(needed))
+        return buf.value.strip() if ok else ""
+
+    def prop_multi(handle, data, which):
+        needed = wintypes.DWORD(0)
+        setupapi.SetupDiGetDeviceRegistryPropertyW(
+            handle, ctypes.byref(data), which, None, None, 0,
+            ctypes.byref(needed))
+        if needed.value == 0:
+            return []
+        buf = ctypes.create_unicode_buffer(needed.value // 2 + 1)
+        ok = setupapi.SetupDiGetDeviceRegistryPropertyW(
+            handle, ctypes.byref(data), which, None, buf,
+            needed.value, ctypes.byref(needed))
+        if not ok:
+            return []
+        raw = ctypes.wstring_at(buf, needed.value // 2)
+        return [s.strip().lower() for s in raw.split("\x00") if s.strip()]
+
+    def driver_info(driver_key):
+        """Versione, data e produttore dal registro, chiave Driver."""
+        version = date = provider = ""
+        if not driver_key:
+            return version, date, provider
+        path = ("SYSTEM\\CurrentControlSet\\Control\\Class\\"
+                + driver_key)
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+                for value_name in ("DriverVersion", "DriverDate",
+                                   "ProviderName"):
+                    try:
+                        value, _ = winreg.QueryValueEx(key, value_name)
+                    except OSError:
+                        value = ""
+                    if value_name == "DriverVersion":
+                        version = str(value)
+                    elif value_name == "DriverDate":
+                        # Formato registro: MM-GG-AAAA
+                        parts = str(value).split("-")
+                        if len(parts) == 3:
+                            date = f"{parts[2]}-{parts[0].zfill(2)}-{parts[1].zfill(2)}"
+                        else:
+                            date = str(value)
+                    else:
+                        provider = str(value)
+        except OSError:
+            pass
+        return version, date, provider
+
+    handle = setupapi.SetupDiGetClassDevsW(
+        None, None, None, DIGCF_PRESENT | DIGCF_ALLCLASSES)
+    if not handle or handle == ctypes.c_void_p(-1).value:
+        raise RuntimeError(
+            "Windows non ha restituito l'elenco dei dispositivi. "
+            "Non è stato modificato niente: puoi vedere i dispositivi "
+            "in Gestione dispositivi dal pulsante qui sopra.")
+    result = []
+    seen = set()
+    try:
+        index = 0
+        while True:
+            data = SP_DEVINFO_DATA()
+            data.cbSize = ctypes.sizeof(SP_DEVINFO_DATA)
+            if not setupapi.SetupDiEnumDeviceInfo(
+                    handle, index, ctypes.byref(data)):
+                break
+            index += 1
+            device_class = prop(handle, data, SPDRP_CLASS).upper()
+            if device_class not in classi:
+                continue
+            name = (prop(handle, data, SPDRP_FRIENDLYNAME)
+                    or prop(handle, data, SPDRP_DEVICEDESC))
+            if not name:
+                continue
+            version, date, provider = driver_info(
+                prop(handle, data, SPDRP_DRIVER))
+            manufacturer = provider or prop(handle, data, SPDRP_MFG)
+            key = (name.lower(), version)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append({
+                "HardwareIDs": prop_multi(handle, data, SPDRP_HARDWAREID),
+                "Name": name,
+                "Class": device_class,
+                "Manufacturer": manufacturer,
+                "Version": version,
+                "Date": date,
+            })
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(handle)
+    result.sort(key=lambda d: (d["Class"], d["Name"].lower()))
+    return result
+
+
+CLASS_LABELS = {
+    "SYSTEM": "Sistema/Chipset", "MEDIA": "Audio", "NET": "Rete",
+    "DISPLAY": "Scheda video", "BLUETOOTH": "Bluetooth",
+    "HDC": "Controller dischi", "SCSIADAPTER": "Storage",
+    "USB": "USB",
+}
+
+
+# ---------------------------------------------------------------------------
+# winget: solo programmi realmente installati con aggiornamento disponibile
+# ---------------------------------------------------------------------------
+def winget_upgrades():
+    exe = shutil.which("winget")
+    if not exe:
+        return None
+    r = subprocess.run(
+        [exe, "upgrade", "--accept-source-agreements",
+         "--disable-interactivity"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=300, creationflags=subprocess.CREATE_NO_WINDOW)
+    lines = [ln.rstrip() for ln in (r.stdout or "").splitlines()]
+    items = []
+    seen = set()
+    i = 0
+    # winget puo' stampare piu' tabelle (aggiornamenti normali e pacchetti
+    # con targeting esplicito, es. Discord): ognuna va letta con le
+    # posizioni delle sue colonne, altrimenti le righe si mescolano.
+    while i < len(lines):
+        ln = lines[i]
+        if "Id" in ln and ("Version" in ln or "Versione" in ln):
+            cols = [m.start() for m in re.finditer(r"\S+", ln)]
+            i += 1
+            while i < len(lines):
+                row = lines[i]
+                i += 1
+                if not row.strip():
+                    break
+                if set(row.strip()) <= {"-", " "}:
+                    continue
+                fields = []
+                for j, start in enumerate(cols):
+                    end = cols[j + 1] if j + 1 < len(cols) else len(row)
+                    fields.append(row[start:end].strip()
+                                  if start < len(row) else "")
+                if len(fields) < 4:
+                    continue
+                name, pid, current, available = fields[:4]
+                if not re.fullmatch(r"[\w.\-]+", pid or ""):
+                    continue
+                if not (current[:1].isdigit() and available[:1].isdigit()):
+                    continue
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                items.append({
+                    "name": name, "id": pid,
+                    "current": current, "available": available,
+                    "source": fields[4] if len(fields) > 4 else "",
+                })
+        else:
+            i += 1
+    return items
+
+
+def winget_install(item):
+    exe = shutil.which("winget")
+    r = subprocess.run(
+        [exe, "upgrade", "--id", item["id"], "--exact", "--silent",
+         "--accept-package-agreements", "--accept-source-agreements",
+         "--disable-interactivity"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=1800, creationflags=subprocess.CREATE_NO_WINDOW)
+    tail = "\n".join((r.stdout or "").strip().splitlines()[-5:])
+    return r.returncode, tail
+
+
+# ---------------------------------------------------------------------------
+class SuiteApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("PC Update & Driver Suite Sicura")
+        self.geometry("1180x840")
+        self.minsize(960, 680)
+        self.busy = False
+        self.buttons = []
+        self.wu_data = {}
+        self.hw_data = {}
+        self.prog_data = {}
+        self.latest_driver = {}
+        self._build_ui()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(100, self._drain_log)
+        state = "amministratore" if is_admin() else "utente normale"
+        log(f"Avviata come {state}. Nessuna scansione automatica: "
+            "premi tu i pulsanti di ricerca.")
+        log("Per installare aggiornamenti Windows e driver serve "
+            "l'amministratore.")
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        bg, fg, acc = "#1e1e2e", "#cdd6f4", "#89b4fa"
+        entry = "#313244"
+        self.configure(bg=bg)
+        style.configure(".", background=bg, foreground=fg,
+                        fieldbackground=entry, troughcolor=entry,
+                        bordercolor="#45475a", lightcolor=bg, darkcolor=bg)
+        style.configure("TLabel", background=bg, foreground=fg)
+        style.configure("TFrame", background=bg)
+        style.configure("Treeview", background=entry, foreground=fg,
+                        fieldbackground=entry, rowheight=26)
+        style.configure("Treeview.Heading", background="#313244",
+                        foreground=acc, font=("", 10, "bold"))
+        style.map("Treeview", background=[("selected", "#45475a")])
+        style.configure("TButton", background="#313244", foreground=fg,
+                        padding=(10, 6), font=("", 10))
+        style.map("TButton", background=[("active", "#45475a"),
+                                        ("disabled", "#26263a")])
+        style.configure("Danger.TButton", background="#4e2020",
+                        foreground="#f38ba8")
+        style.configure("Safe.TButton", background="#1e3a2a",
+                        foreground="#a6e3a1")
+        style.configure("TNotebook", background=bg, borderwidth=0)
+        style.configure("TNotebook.Tab", background="#313244", foreground=fg,
+                        padding=(14, 7), font=("", 10, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", "#45475a")],
+                  foreground=[("selected", acc)])
+        self.bg, self.fg = bg, fg
+
+        hdr = tk.Frame(self, bg=bg)
+        hdr.pack(fill="x", padx=12, pady=(10, 2))
+        tk.Label(hdr, text="PC Update & Driver Suite Sicura",
+                 font=("Segoe UI", 14, "bold"), bg=bg, fg=fg).pack(side="left")
+        state = "● Amministratore" if is_admin() else "● Utente normale"
+        tk.Label(hdr, text=state, font=("Segoe UI", 9), bg=bg,
+                 fg="#a6e3a1" if is_admin() else "#9399b2").pack(
+                     side="left", padx=10)
+        if not is_admin():
+            b = ttk.Button(hdr, text="Riavvia come amministratore",
+                           command=self._restart_admin)
+            b.pack(side="right")
+            self.buttons.append(b)
+
+        paned = ttk.PanedWindow(self, orient=tk.VERTICAL)
+        paned.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
+        top = ttk.Frame(paned)
+        bottom = ttk.Frame(paned)
+        paned.add(top, weight=3)
+        paned.add(bottom, weight=2)
+
+        notebook = ttk.Notebook(top)
+        notebook.pack(fill=tk.BOTH, expand=True)
+        self._build_wu_tab(notebook)
+        self._build_gpu_tab(notebook)
+        self._build_hw_tab(notebook)
+        self._build_prog_tab(notebook)
+
+        log_frame = ttk.LabelFrame(bottom, text="📋 Registro operazioni")
+        log_frame.pack(fill=tk.BOTH, expand=True)
+        self.log_box = tk.Text(log_frame, height=10, bg="#11111b", fg=fg,
+                               relief="flat", font=("Consolas", 9),
+                               wrap="word", state="disabled")
+        self.log_box.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+
+        self.status = tk.StringVar(value="Pronto.")
+        tk.Label(self, textvariable=self.status, anchor="w", bg="#11111b",
+                 fg=acc, padx=10, pady=4,
+                 font=("Segoe UI", 9, "bold")).pack(fill=tk.X)
+
+    def _btn(self, parent, text, command, style_name=None):
+        b = ttk.Button(parent, text=text, command=command,
+                       style=style_name or "TButton")
+        self.buttons.append(b)
+        return b
+
+    def _tree(self, parent, columns, widths):
+        tree = ttk.Treeview(parent, columns=columns, show="headings",
+                            selectmode="extended")
+        for col, width in zip(columns, widths):
+            tree.heading(col, text=col)
+            tree.column(col, width=width,
+                        anchor="center" if width < 200 else "w")
+        vsb = ttk.Scrollbar(parent, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        return tree, vsb
+
+    def _build_wu_tab(self, notebook):
+        frame = ttk.Frame(notebook, padding=8)
+        notebook.add(frame, text="🔄 Windows Update")
+        frame.rowconfigure(1, weight=1)
+        frame.columnconfigure(0, weight=1)
+        bar = ttk.Frame(frame)
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        self._btn(bar, "🔍 Cerca aggiornamenti", self._wu_search,
+                  "Safe.TButton").pack(side=tk.LEFT, padx=(0, 6))
+        self._btn(bar, "⬇ Installa selezionati", self._wu_install,
+                  "Danger.TButton").pack(side=tk.LEFT, padx=6)
+        self._btn(bar, "⚙ Apri Windows Update",
+                  lambda: self._open_settings("ms-settings:windowsupdate")
+                  ).pack(side=tk.LEFT, padx=6)
+        ttk.Label(frame, text="Seleziona con Ctrl+clic più righe. Gli "
+                              "aggiornamenti facoltativi/anteprima sono "
+                              "segnalati: installali solo se ti servono."
+                  ).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.wu_tree, vsb = self._tree(
+            frame, ("Aggiornamento", "KB", "MB", "Tipo"), (640, 110, 80, 190))
+        self.wu_tree.grid(row=1, column=0, sticky="nsew")
+        vsb.grid(row=1, column=1, sticky="ns")
+
+    def _build_gpu_tab(self, notebook):
+        frame = ttk.Frame(notebook, padding=12)
+        notebook.add(frame, text="🎮 Driver GPU AMD")
+        bar = ttk.Frame(frame)
+        bar.pack(anchor="w", pady=(0, 10))
+        self._btn(bar, "🔍 Rileva grafica AMD e driver installato",
+                  self._gpu_check, "Safe.TButton").pack(side=tk.LEFT,
+                                                        padx=(0, 6))
+        self._btn(bar, "⬇ Apri pagina ufficiale driver AMD",
+                  lambda: open_official_url(AMD_DRIVERS_URL)).pack(
+                      side=tk.LEFT, padx=6)
+        self.gpu_var = tk.StringVar(value="Grafica AMD: premi Rileva.")
+        ttk.Label(frame, textvariable=self.gpu_var,
+                  font=("", 11, "bold"), wraplength=900,
+                  justify="left").pack(anchor="w", pady=4)
+        self.gpu_result_var = tk.StringVar(value="")
+        ttk.Label(frame, textvariable=self.gpu_result_var,
+                  wraplength=900, justify="left").pack(anchor="w", pady=4)
+        tk.Label(frame,
+                 text="La grafica Radeon è integrata nel processore AMD "
+                      "Ryzen: il driver si aggiorna con il pacchetto "
+                      "ufficiale AMD per processori con grafica integrata, "
+                      "oppure tramite Windows Update. Scaricalo solo dalla "
+                      "pagina ufficiale AMD qui sopra, crea un punto di "
+                      "ripristino prima e riavvia il portatile dopo "
+                      "l'installazione. Tieni il portatile collegato alla "
+                      "corrente durante l'aggiornamento. Se il driver "
+                      "attuale funziona bene, non sei obbligato ad "
+                      "aggiornare a ogni uscita.",
+                 bg=self.bg, fg="#9399b2", font=("Segoe UI", 9),
+                 wraplength=900, justify="left").pack(anchor="w",
+                                                      pady=(14, 0))
+
+    def _build_hw_tab(self, notebook):
+        # Ordine di lavoro: prima l'elenco
+        # dell'hardware e dei driver presenti, poi la ricerca
+        # degli aggiornamenti proposti da Windows Update.
+        frame = ttk.Frame(notebook, padding=8)
+        notebook.add(frame, text="🔧 Driver Hardware")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(2, weight=1)
+        frame.rowconfigure(5, weight=1)
+
+        ttk.Label(frame, text="1) Hardware presente in questo PC e driver "
+                              "installati (un driver datato NON è di per sé "
+                              "un problema: si aggiorna se serve, non "
+                              "perché è vecchio)",
+                  font=("", 10, "bold")).grid(row=0, column=0, sticky="w")
+        bar2 = ttk.Frame(frame)
+        bar2.grid(row=1, column=0, sticky="ew", pady=6)
+        self._btn(bar2, "🔍 Elenca hardware presente", self._hw_scan,
+                  "Safe.TButton").pack(side=tk.LEFT, padx=(0, 6))
+        self._btn(bar2, "🌐 Driver ufficiali AMD",
+                  lambda: open_official_url(AMD_DRIVERS_URL)).pack(
+                      side=tk.LEFT, padx=6)
+        self._btn(bar2, "⚙ Gestione dispositivi",
+                  self._open_device_manager).pack(side=tk.LEFT, padx=6)
+        self.dev_tree, vsb2 = self._tree(
+            frame, ("Dispositivo", "Categoria", "Produttore", "Versione",
+                    "Data"), (360, 150, 190, 140, 110))
+        self.dev_tree.grid(row=2, column=0, sticky="nsew")
+        vsb2.grid(row=2, column=1, sticky="ns")
+
+        ttk.Label(frame, text="2) Driver proposti da Windows Update per "
+                              "l'hardware presente",
+                  font=("", 10, "bold")).grid(row=3, column=0, sticky="w",
+                                              pady=(10, 0))
+        bar = ttk.Frame(frame)
+        bar.grid(row=4, column=0, sticky="ew", pady=6)
+        self._btn(bar, "🔍 Cerca driver", self._hw_search,
+                  "Safe.TButton").pack(side=tk.LEFT, padx=(0, 6))
+        self._btn(bar, "🛡 Crea punto di ripristino",
+                  self._restore_point).pack(side=tk.LEFT, padx=6)
+        self._btn(bar, "⬇ Installa selezionati", self._hw_install,
+                  "Danger.TButton").pack(side=tk.LEFT, padx=6)
+        self.hw_tree, vsb = self._tree(
+            frame, ("Dispositivo", "Installato", "Data installato",
+                    "Proposto", "Data proposto", "MB"),
+            (430, 120, 120, 120, 120, 60))
+        self.hw_tree.grid(row=5, column=0, sticky="nsew")
+        vsb.grid(row=5, column=1, sticky="ns")
+        ttk.Label(frame,
+                  text="Portatile con AMD Ryzen e grafica Radeon integrata: "
+                       "per audio, Wi-Fi, Bluetooth e chipset valgono prima "
+                       "Windows Update e il sito del produttore del "
+                       "portatile; il pacchetto AMD ufficiale copre grafica "
+                       "e chipset. Aggiorna se serve, non perché un driver "
+                       "è datato.",
+                  wraplength=1050, justify="left").grid(
+                      row=6, column=0, sticky="w", pady=(8, 0))
+
+    def _build_prog_tab(self, notebook):
+        frame = ttk.Frame(notebook, padding=8)
+        notebook.add(frame, text="📦 Programmi")
+        frame.rowconfigure(1, weight=1)
+        frame.columnconfigure(0, weight=1)
+        bar = ttk.Frame(frame)
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        self._btn(bar, "🔍 Cerca aggiornamenti programmi", self._prog_search,
+                  "Safe.TButton").pack(side=tk.LEFT, padx=(0, 6))
+        self._btn(bar, "⬇ Aggiorna selezionati", self._prog_install,
+                  "Danger.TButton").pack(side=tk.LEFT, padx=6)
+        ttk.Label(frame,
+                  text="Solo programmi realmente installati in questo PC, "
+                       "tramite winget di Microsoft. Nessuna installazione "
+                       "automatica: scegli tu."
+                  ).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.prog_tree, vsb = self._tree(
+            frame, ("Programma", "Versione attuale", "Nuova versione", "ID"),
+            (420, 170, 170, 300))
+        self.prog_tree.grid(row=1, column=0, sticky="nsew")
+        vsb.grid(row=1, column=1, sticky="ns")
+
+    # -------------------------------------------------------------- helpers
+    def _drain_log(self):
+        try:
+            while True:
+                line = _log_queue.get_nowait()
+                self.log_box.configure(state="normal")
+                self.log_box.insert(tk.END, line + "\n")
+                self.log_box.see(tk.END)
+                self.log_box.configure(state="disabled")
+        except queue.Empty:
+            pass
+        self.after(150, self._drain_log)
+
+    def set_busy(self, busy, status=""):
+        self.busy = busy
+        state = "disabled" if busy else "normal"
+        for b in self.buttons:
+            try:
+                b.configure(state=state)
+            except tk.TclError:
+                pass
+        if status:
+            self.status.set(status)
+
+    def _on_close(self):
+        if self.busy:
+            if not messagebox.askyesno(
+                    "Operazione in corso",
+                    "Un'operazione è ancora in corso.\nChiudere comunque? "
+                    "Un'installazione di Windows potrebbe continuare in "
+                    "sottofondo: non spegnere il PC finché non finisce."):
+                return
+        self.destroy()
+
+    def _restart_admin(self):
+        if self.busy:
+            return
+        if not messagebox.askyesno(
+                "Riavvia come amministratore",
+                "Il programma verrà chiuso e riaperto con i permessi di "
+                "amministratore (Windows ti chiederà conferma).\n"
+                "Serve per installare aggiornamenti e driver.\n\nProcedere?"):
+            return
+        script = os.path.abspath(sys.argv[0])
+        ret = ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", sys.executable, f'"{script}"', None, 1)
+        if ret > 32:
+            self.destroy()
+        else:
+            messagebox.showwarning(
+                "Non riavviato",
+                "Windows non ha concesso i permessi di amministratore.")
+
+    def _require_admin(self, what):
+        if is_admin():
+            return True
+        messagebox.showwarning(
+            "Serve l'amministratore",
+            f"«{what}» richiede i permessi di amministratore e non è "
+            "partita.\nUsa «Riavvia come amministratore» in alto a destra.")
+        log(f"«{what}» non avviata: mancano i permessi di amministratore.")
+        return False
+
+    def _open_settings(self, uri):
+        try:
+            os.startfile(uri)
+        except OSError as e:
+            messagebox.showerror("Errore", f"Impossibile aprire: {e}")
+
+    def _open_device_manager(self):
+        # devmgmt.msc non e' un programma: va aperto tramite mmc.exe,
+        # altrimenti Windows risponde WinError 193 (prova 2026-12-26).
+        windir = os.environ.get("SystemRoot", r"C:\Windows")
+        try:
+            subprocess.Popen(
+                [os.path.join(windir, "System32", "mmc.exe"),
+                 os.path.join(windir, "System32", "devmgmt.msc")])
+        except OSError as e:
+            messagebox.showerror(
+                "Errore",
+                "Non sono riuscito ad aprire Gestione dispositivi.\n"
+                "Puoi aprirla tu: tasto destro sul pulsante Start > "
+                f"Gestione dispositivi.\n\nDettaglio: {e}")
+
+    def _run_worker(self, status, fn):
+        if self.busy:
+            messagebox.showinfo("Attendi",
+                                "Un'operazione è già in corso in un'altra "
+                                "scheda. Aspetta che finisca.")
+            return
+        self.set_busy(True, status)
+
+        def worker():
+            try:
+                fn()
+            except Exception as e:
+                log(f"✗ Errore: {e}")
+            finally:
+                self.after(0, lambda: self.set_busy(False, "Pronto."))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @staticmethod
+    def _update_kind(u):
+        title = (u.get("Title") or "").lower()
+        if u.get("BrowseOnly"):
+            return "Facoltativo"
+        if "preview" in title or "anteprima" in title:
+            return "Anteprima (Preview)"
+        return "Normale"
+
+    def _confirm_updates(self, title, items, extra=""):
+        lines = []
+        for u in items:
+            name = u.get("Model") or u.get("Title") or "—"
+            kind = self._update_kind(u)
+            eula = "" if u.get("EulaAccepted") else \
+                " — richiede accettazione licenza (EULA), verrà accettata"
+            lines.append(f"• {name} [{kind}]{eula}")
+        text = (f"Verranno scaricati e installati SOLO questi "
+                f"{len(items)} elementi selezionati:\n\n"
+                + "\n".join(lines)
+                + "\n\nPuò richiedere diversi minuti e potrebbe servire "
+                  "riavviare il PC." + extra + "\n\nProcedere?")
+        return messagebox.askyesno(title, text)
+
+    def _install_updates(self, items, update_type, tree, data):
+        """Installa uno alla volta; esiti onesti; i falliti restano."""
+        ok = partial = failed = 0
+        reboot = False
+        for idx, u in enumerate(items, 1):
+            name = u.get("Model") or u.get("Title") or "—"
+            log(f"[{idx}/{len(items)}] Installazione: {name}")
+            try:
+                res = ps_install_update(u["UpdateID"], u["Revision"],
+                                        update_type, name)
+            except Exception as e:
+                failed += 1
+                log(f"  ✗ Fallito: {e}. Resta in elenco.")
+                continue
+            if res.get("status") == "not_found":
+                failed += 1
+                log("  ⚠ Non più presente in Windows Update (forse già "
+                    "installato o sostituito). Resta in elenco finché "
+                    "non ricerchi.")
+                continue
+            code = int(res.get("resultCode", 4))
+            dl = int(res.get("downloadCode", 4))
+            if res.get("rebootRequired"):
+                reboot = True
+            desc = RESULT_CODES.get(code, f"codice {code}")
+            if code == 2 and dl == 2:
+                ok += 1
+                log(f"  ✓ Riuscito: {name}")
+                iid = u.get("_iid")
+                def remove(iid=iid):
+                    data.pop(iid, None)
+                    if iid and tree.exists(iid):
+                        tree.delete(iid)
+                self.after(0, remove)
+            elif code == 3:
+                partial += 1
+                log(f"  ⚠ Riuscito solo in parte: {name}. Resta in elenco.")
+            else:
+                failed += 1
+                log(f"  ✗ Installazione {desc} (download: "
+                    f"{RESULT_CODES.get(dl, dl)}): {name}. Resta in elenco.")
+        summary = (f"Riepilogo: {ok} riusciti, {partial} parziali, "
+                   f"{failed} falliti su {len(items)} selezionati.")
+        if reboot:
+            summary += " È necessario riavviare il PC."
+        log(summary)
+        self.after(0, lambda: messagebox.showinfo("Installazione finita",
+                                                  summary))
+
+    # ---------------------------------------------------------- Windows Update
+    def _wu_search(self):
+        def fn():
+            log("Ricerca aggiornamenti Windows in corso…")
+            updates = ps_search_updates("Software")
+            def apply():
+                self.wu_data.clear()
+                self.wu_tree.delete(*self.wu_tree.get_children())
+                for u in updates:
+                    iid = self.wu_tree.insert("", tk.END, values=(
+                        u.get("Title") or "—",
+                        u.get("KB") or "—",
+                        u.get("SizeMB") or "n/d",
+                        self._update_kind(u)))
+                    u["_iid"] = iid
+                    self.wu_data[iid] = u
+                if updates:
+                    log(f"Trovati {len(updates)} aggiornamenti. Seleziona "
+                        "quelli da installare.")
+                else:
+                    log("Nessun aggiornamento in sospeso: Windows è aggiornato.")
+            self.after(0, apply)
+        self._run_worker("Ricerca aggiornamenti…", fn)
+
+    def _wu_install(self):
+        if self.busy:
+            return
+        selected = [self.wu_data[i] for i in self.wu_tree.selection()
+                    if i in self.wu_data]
+        if not selected:
+            messagebox.showinfo("Info", "Seleziona almeno un aggiornamento "
+                                        "dall'elenco.")
+            return
+        if not self._require_admin("Installa aggiornamenti"):
+            return
+        if not self._confirm_updates("Conferma installazione", selected):
+            log("Installazione annullata da te.")
+            return
+        self._run_worker(
+            "Installazione aggiornamenti…",
+            lambda: self._install_updates(selected, "Software",
+                                          self.wu_tree, self.wu_data))
+
+    # -------------------------------------------------------------------- AMD
+    def _gpu_check(self):
+        def fn():
+            log("Rilevamento grafica AMD integrata…")
+            try:
+                devices = scan_installed_hardware()
+            except Exception as e:
+                def apply_err():
+                    self.gpu_var.set("Grafica AMD: rilevamento non riuscito.")
+                    self.gpu_result_var.set(
+                        "Non è stato modificato niente. Puoi vedere la "
+                        "scheda video in Gestione dispositivi, sezione "
+                        f"Schede video. Dettaglio: {e}")
+                self.after(0, apply_err)
+                return
+            gpu = None
+            for d in devices:
+                if d.get("Class") == "DISPLAY":
+                    gpu = d
+                    break
+            def apply():
+                if gpu:
+                    self.gpu_var.set(
+                        f"Grafica rilevata: {gpu.get('Name') or 'AMD Radeon'}")
+                    self.gpu_result_var.set(
+                        f"Driver installato: {gpu.get('Version') or 'non rilevata'}"
+                        f"  •  Data driver: {gpu.get('Date') or 'non rilevata'}"
+                        f"  •  Produttore: {gpu.get('Manufacturer') or 'AMD'}\n"
+                        "Per controllare se AMD propone un pacchetto più "
+                        "recente apri la pagina ufficiale AMD qui sopra: "
+                        "questo programma non inventa versioni nuove.")
+                    log(f"GPU rilevata: {gpu.get('Name')}, driver "
+                        f"installato {gpu.get('Version')}.")
+                else:
+                    self.gpu_var.set("Grafica AMD non rilevata nell'elenco.")
+                    self.gpu_result_var.set(
+                        "Prova «Elenca hardware presente» nella scheda "
+                        "Driver Hardware, oppure Gestione dispositivi > "
+                        "Schede video.")
+                    log("GPU AMD non rilevata nell'elenco dispositivi.")
+            self.after(0, apply)
+        self._run_worker("Controllo AMD…", fn)
+
+    # --------------------------------------------------------------- Hardware
+    def _hw_search(self):
+        def fn():
+            log("Ricerca driver su Windows Update…")
+            updates = ps_search_updates("Driver")
+            def apply():
+                self.hw_data.clear()
+                self.hw_tree.delete(*self.hw_tree.get_children())
+                for u in updates:
+                    name = u.get("Model") or u.get("Title") or "—"
+                    new_date = u.get("NewDate") or ""
+                    new_version = u.get("NewVersion") or ""
+                    # Le voci chipset Intel con data 1968 sono solo
+                    # file di riconoscimento (INF): nessuna versione,
+                    # nessun miglioramento. Vanno dette come tali.
+                    if new_date and new_date < "1990":
+                        name += "  [solo riconoscimento chipset, non serve]"
+                        new_date += " (data fittizia Intel)"
+                    cur_version = u.get("CurrentVersion") or ""
+                    cur_date = u.get("CurrentDate") or ""
+                    # Confronto onesto: il proposto e' piu' nuovo,
+                    # uguale o piu' vecchio dell'installato?
+                    def vtuple(v):
+                        return tuple(int(x) for x in v.split(".")
+                                     if x.isdigit())
+                    if new_date and new_date[:4] < "1990":
+                        # Data 1968: file di solo riconoscimento Intel.
+                        # Non e' un aggiornamento e non va detto nuovo,
+                        # anche se il numero di versione sembra piu' alto.
+                        new_version += "  (non è un aggiornamento)"
+                    elif cur_version and new_version:
+                        if vtuple(new_version) > vtuple(cur_version):
+                            new_version += "  (più nuovo)"
+                        elif vtuple(new_version) < vtuple(cur_version):
+                            new_version += "  (più vecchio, non installare)"
+                        else:
+                            new_version += "  (uguale)"
+                    iid = self.hw_tree.insert("", tk.END, values=(
+                        name,
+                        cur_version or "non rilevata",
+                        cur_date or "non rilevata",
+                        new_version or "non indicata da Windows Update",
+                        new_date or "non indicata da Windows Update",
+                        u.get("SizeMB") or "non indicata"))
+                    u["_iid"] = iid
+                    self.hw_data[iid] = u
+                if updates:
+                    log(f"Windows Update propone {len(updates)} driver per "
+                        "l'hardware presente. Seleziona solo quelli che ti servono.")
+                else:
+                    log("Windows Update non propone driver in sospeso. "
+                        "Non significa che manchi qualcosa: se tutto "
+                        "funziona, va bene così.")
+            self.after(0, apply)
+        self._run_worker("Ricerca driver…", fn)
+
+    def _restore_point(self):
+        if self.busy or not self._require_admin("Crea punto di ripristino"):
+            return
+        if not messagebox.askyesno(
+                "Crea punto di ripristino",
+                "Viene salvata una fotografia delle impostazioni di "
+                "Windows a cui tornare indietro se un driver crea "
+                "problemi.\n\nProcedere?"):
+            return
+
+        def fn():
+            if self._do_restore_point():
+                self.after(0, lambda: messagebox.showinfo(
+                    "Punto di ripristino", "Creato con successo."))
+        self._run_worker("Creazione punto di ripristino…", fn)
+
+    def _do_restore_point(self):
+        log("Creazione punto di ripristino…")
+        try:
+            if create_restore_point():
+                log("✓ Punto di ripristino creato.")
+                return True
+        except Exception as e:
+            log(f"⚠ Punto di ripristino non creato: {e}")
+        log("Possibili motivi: protezione sistema disattivata sul disco "
+            "C:, oppure un punto di ripristino è già stato creato nelle "
+            "ultime 24 ore (limite di Windows). Controlla cercando "
+            "«Crea un punto di ripristino» nel menu Start.")
+        return False
+
+    def _hw_install(self):
+        if self.busy:
+            return
+        selected = [self.hw_data[i] for i in self.hw_tree.selection()
+                    if i in self.hw_data]
+        if not selected:
+            messagebox.showinfo("Info", "Seleziona almeno un driver "
+                                        "dall'elenco.")
+            return
+        if not self._require_admin("Installa driver"):
+            return
+        names = "\n".join(f"• {u.get('Model') or u.get('Title')}"
+                          for u in selected)
+        answer = messagebox.askyesnocancel(
+            "Installa driver selezionati",
+            f"Driver da installare:\n\n{names}\n\n"
+            "Prima di installare driver è consigliato un punto di "
+            "ripristino.\n"
+            "• Sì = crea il punto di ripristino e poi installa\n"
+            "• No = installa senza punto di ripristino\n"
+            "• Annulla = non fare niente")
+        if answer is None:
+            log("Installazione driver annullata da te.")
+            return
+
+        def fn():
+            if answer:
+                if not self._do_restore_point():
+                    log("Installazione NON eseguita: punto di ripristino "
+                        "non creato. Se vuoi procedere comunque, ripeti "
+                        "e scegli «No».")
+                    self.after(0, lambda: messagebox.showwarning(
+                        "Installazione non eseguita",
+                        "Il punto di ripristino non è stato creato, "
+                        "quindi non ho installato niente."))
+                    return
+            self._install_updates(selected, "Driver",
+                                  self.hw_tree, self.hw_data)
+            log("Dopo l'installazione di driver, riavvia il PC.")
+
+        self._run_worker("Installazione driver…", fn)
+
+    def _hw_scan(self):
+        def fn():
+            log("Lettura hardware presente in questo PC…")
+            items = scan_installed_hardware()
+            items.sort(key=lambda d: (CLASS_LABELS.get(d.get("Class"), ""),
+                                      d.get("Name") or ""))
+            def apply():
+                self.dev_tree.delete(*self.dev_tree.get_children())
+                for d in items:
+                    self.dev_tree.insert("", tk.END, values=(
+                        d.get("Name") or "—",
+                        CLASS_LABELS.get(d.get("Class"), d.get("Class") or "—"),
+                        d.get("Manufacturer") or "—",
+                        d.get("Version") or "—",
+                        d.get("Date") or "—"))
+                log(f"Elencati {len(items)} dispositivi presenti. "
+                    "Nessun allarme per età: un driver datato non è di "
+                    "per sé un problema.")
+            self.after(0, apply)
+        self._run_worker("Lettura hardware…", fn)
+
+    # -------------------------------------------------------------- Programmi
+    def _prog_search(self):
+        def fn():
+            log("Ricerca aggiornamenti programmi con winget…")
+            items = winget_upgrades()
+            if items is None:
+                log("winget non trovato in questo PC.")
+                self.after(0, lambda: messagebox.showinfo(
+                    "winget non trovato",
+                    "In questo PC manca winget, lo strumento Microsoft "
+                    "per aggiornare i programmi.\n\nPer ottenerlo: apri "
+                    "Microsoft Store, cerca «Programma di installazione "
+                    "app» (App Installer) di Microsoft e installalo. "
+                    "Poi riapri questo programma."))
+                return
+            def apply():
+                self.prog_data.clear()
+                self.prog_tree.delete(*self.prog_tree.get_children())
+                for it in items:
+                    iid = self.prog_tree.insert("", tk.END, values=(
+                        it["name"], it["current"], it["available"], it["id"]))
+                    it["_iid"] = iid
+                    self.prog_data[iid] = it
+                if items:
+                    log(f"Trovati aggiornamenti per {len(items)} programmi "
+                        "installati. Seleziona quelli da aggiornare.")
+                else:
+                    log("Nessun aggiornamento disponibile per i programmi "
+                        "installati (tra quelli gestiti da winget).")
+            self.after(0, apply)
+        self._run_worker("Ricerca aggiornamenti programmi…", fn)
+
+    def _prog_install(self):
+        if self.busy:
+            return
+        selected = [self.prog_data[i] for i in self.prog_tree.selection()
+                    if i in self.prog_data]
+        if not selected:
+            messagebox.showinfo("Info", "Seleziona almeno un programma "
+                                        "dall'elenco.")
+            return
+        lines = "\n".join(
+            f"• {it['name']}: {it['current']} → {it['available']}"
+            for it in selected)
+        if not messagebox.askyesno(
+                "Conferma aggiornamento programmi",
+                "Verranno aggiornati SOLO questi programmi, uno alla "
+                f"volta:\n\n{lines}\n\n"
+                "Chiudi i programmi aperti prima di aggiornarli. "
+                "Windows potrebbe chiedere conferma per alcuni.\n\n"
+                "Procedere?"):
+            log("Aggiornamento programmi annullato da te.")
+            return
+
+        def fn():
+            ok = failed = 0
+            for idx, it in enumerate(selected, 1):
+                log(f"[{idx}/{len(selected)}] Aggiornamento {it['name']}…")
+                try:
+                    rc, tail = winget_install(it)
+                except Exception as e:
+                    failed += 1
+                    log(f"  ✗ {it['name']}: errore {e}. Resta in elenco.")
+                    continue
+                if rc == 0:
+                    ok += 1
+                    log(f"  ✓ {it['name']} aggiornato.")
+                    iid = it.get("_iid")
+                    def remove(iid=iid):
+                        self.prog_data.pop(iid, None)
+                        if iid and self.prog_tree.exists(iid):
+                            self.prog_tree.delete(iid)
+                    self.after(0, remove)
+                else:
+                    failed += 1
+                    log(f"  ✗ {it['name']} non aggiornato (codice {rc}). "
+                        "Resta in elenco.")
+                    if tail:
+                        log("    " + tail.replace("\n", "\n    "))
+            summary = (f"Programmi: {ok} aggiornati, {failed} non riusciti "
+                       f"su {len(selected)} selezionati.")
+            log(summary)
+            self.after(0, lambda: messagebox.showinfo(
+                "Aggiornamento programmi finito", summary))
+
+        self._run_worker("Aggiornamento programmi…", fn)
+
+
+if __name__ == "__main__":
+    app = SuiteApp()
+    app.mainloop()
