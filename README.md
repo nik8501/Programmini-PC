@@ -93,9 +93,18 @@ Per quello servono in più le librerie `pystray` e `Pillow`
 
 ## Donazioni
 
-Questi programmi sono gratuiti per tutti, senza obbligo. Se ti sono utili e
-vuoi lasciare una donazione libera, a tuo piacere, puoi farlo qui:
-[paypal.me/NikkGamers](https://www.paypal.me/NikkGamers). Grazie!
+Questi programmini sono nati per risolvere problemi veri sul mio PC, e li
+condivido gratis con chiunque ne abbia bisogno, senza obbligo per nessuno.
+
+Se li hai provati e ti sono serviti davvero, se il tuo PC ora va meglio, se
+un gioco gira più fluido o una pulizia ti ha tolto un pensiero, e vuoi
+lasciare un piccolo segno di ringraziamento, puoi farlo con una donazione
+libera, dell'importo che vuoi tu:
+[paypal.me/NikkGamers](https://www.paypal.me/NikkGamers)
+
+Ogni donazione, anche piccola, aiuta a continuare a migliorare questi
+programmi e a crearne di nuovi. Grazie di cuore a chi lo farà, e grazie
+anche solo per averli provati!
 
 ## Sicurezza
 
