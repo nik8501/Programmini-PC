@@ -168,9 +168,19 @@ LAUNCHERS = {
  "rockstargameslauncher.exe":"Rockstar Games","playgtav.exe":"Rockstar Games",
  "wargaming.net game center.exe":"Wargaming","wgcu.exe":"Wargaming",
 }
-GAME_PATH_HINTS = ["steamapps\\common","epic games","gog games","xboxgames",
+GAME_PATH_HINTS = ["steamapps","epic games","gog games","xboxgames",
  "battle.net","riot games","ea games","ubisoft game launcher\\games",
- "rockstar games","origin games","games\\"]
+ "rockstar games","origin games","games\\","pinball","zen studios","steam\\"]
+
+KNOWN_GAMES = {
+ "pinball fx3.exe":"Pinball FX3","pinballfx3.exe":"Pinball FX3","pinball fx.exe":"Pinball FX",
+ "eurotrucks2.exe":"Euro Truck Simulator 2","amtrucks.exe":"American Truck Simulator",
+ "forzahorizon5.exe":"Forza Horizon 5","forzahorizon6.exe":"Forza Horizon 6",
+ "acs.exe":"Assetto Corsa","acc.exe":"Assetto Corsa Competizione","ac2-win64-shipping.exe":"Assetto Corsa EVO",
+ "witcher3.exe":"The Witcher 3","cyberpunk2077.exe":"Cyberpunk 2077",
+ "ra95.exe":"Command & Conquer Red Alert","cncnet5.exe":"Command & Conquer Red Alert",
+ "gw2-64.exe":"Guild Wars 2","gta5.exe":"GTA V","rdr2.exe":"Red Dead Redemption 2",
+}
 HELPER_WORDS = ["helper","crash","update","setup","install","redist","vcredist",
  "directx","webhelper","cef","overlay","anticheat","easyanticheat","battleye",
  "unins","config","launcher","bootstrap","service"]
@@ -179,12 +189,123 @@ SYSTEM = {"system","registry","smss.exe","csrss.exe","wininit.exe","winlogon.exe
  "sihost.exe","taskhostw.exe","runtimebroker.exe","searchhost.exe","ctfmon.exe",
  "conhost.exe","dllhost.exe","wmiprvse.exe","spoolsv.exe","audiodg.exe","msmpeng.exe"}
 
-def classify(name, path):
+
+# --- Riconoscimento universale: librerie reali + schermo intero + parole in piu lingue ---
+NOT_GAMES = {"chrome.exe","msedge.exe","firefox.exe","opera.exe","brave.exe","vivaldi.exe",
+ "explorer.exe","python.exe","pythonw.exe","code.exe","winword.exe","excel.exe","powerpnt.exe",
+ "outlook.exe","teams.exe","ms-teams.exe","zoom.exe","discord.exe","spotify.exe","vlc.exe",
+ "notepad.exe","notepad++.exe","taskmgr.exe","mmc.exe","regedit.exe","cmd.exe","powershell.exe",
+ "windowsterminal.exe","searchhost.exe","startmenuexperiencehost.exe","shellexperiencehost.exe",
+ "textinputhost.exe","applicationframehost.exe","systemsettings.exe","dwm.exe","obs64.exe","obs32.exe"}
+MULTI_HINTS = ["\\giochi\\","\\games\\","\\spiele\\","\\jeux\\","\\juegos\\","\\jogos\\",
+ "\\game\\","\\gioco\\","steamapps","epic games","gog games","xboxgames","\\steam\\"]
+_lib_cache={"t":0,"roots":[]}
+def library_roots():
+    import time, re, glob
+    now=time.time()
+    if now-_lib_cache["t"]<120: return _lib_cache["roots"]
+    roots=[]
+    try:
+        import winreg
+        for hive,key,val in [(winreg.HKEY_CURRENT_USER,r"Software\Valve\Steam","SteamPath"),
+                             (winreg.HKEY_LOCAL_MACHINE,r"SOFTWARE\WOW6432Node\Valve\Steam","InstallPath")]:
+            try:
+                with winreg.OpenKey(hive,key) as k:
+                    p,_=winreg.QueryValueEx(k,val)
+                    if p: roots.append(os.path.join(p,"steamapps","common"))
+                    vdf=os.path.join(p,"steamapps","libraryfolders.vdf")
+                    if os.path.isfile(vdf):
+                        txt=open(vdf,encoding="utf-8",errors="ignore").read()
+                        for m in re.findall(r'"path"\s+"([^"]+)"',txt):
+                            roots.append(os.path.join(m.replace("\\\\","\\"),"steamapps","common"))
+            except Exception: pass
+    except Exception: pass
+    try:
+        for f in glob.glob(r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item"):
+            try:
+                import json as _j
+                d=_j.load(open(f,encoding="utf-8",errors="ignore"))
+                if d.get("InstallLocation"): roots.append(d["InstallLocation"])
+            except Exception: pass
+    except Exception: pass
+    roots=[os.path.normpath(r).lower() for r in roots if r]
+    _lib_cache.update(t=now,roots=roots)
+    return roots
+
+class _RECT(ctypes.Structure):
+    _fields_=[("left",ctypes.c_long),("top",ctypes.c_long),("right",ctypes.c_long),("bottom",ctypes.c_long)]
+def foreground_fullscreen_pid():
+    try:
+        hwnd=user32.GetForegroundWindow()
+        if not hwnd: return None
+        pid=ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+        r=_RECT()
+        if not user32.GetWindowRect(hwnd,ctypes.byref(r)): return None
+        sw=user32.GetSystemMetrics(0); sh=user32.GetSystemMetrics(1)
+        if (r.right-r.left)>=sw-2 and (r.bottom-r.top)>=sh-2 and r.left<=2 and r.top<=2:
+            return pid.value
+    except Exception: pass
+    return None
+
+
+NOT_GAMES |= {"photoshop.exe","illustrator.exe","premiere pro.exe","afterfx.exe","blender.exe",
+ "audacity.exe","fl64.exe","fl.exe","ableton live 12 suite.exe","cubase13.exe","reaper.exe",
+ "gimp-2.10.exe","krita.exe","inkscape.exe","davinci resolve.exe","resolve.exe","obs64.exe",
+ "libreoffice.exe","soffice.bin","soffice.exe","acrobat.exe","acrord32.exe","sumatrapdf.exe",
+ "mpc-hc64.exe","mpc-be64.exe","potplayermini64.exe","wmplayer.exe","groove.exe",
+ "windowspaint.exe","mspaint.exe","photos.exe","microsoft.photos.exe","snippingtool.exe"}
+GAME_DLLS = {"d3d9.dll","d3d11.dll","d3d12.dll","vulkan-1.dll","opengl32.dll","dxgi.dll"}
+def uses_game_graphics(pid):
+    try:
+        h=kernel32.OpenProcess(0x0400|0x0010,False,pid)
+        if not h: return False
+        mods=(ctypes.c_void_p*512)(); need=ctypes.c_ulong(0)
+        ok=psapi.EnumProcessModules(h,mods,ctypes.sizeof(mods),ctypes.byref(need))
+        found=False
+        if ok:
+            count=min(need.value//ctypes.sizeof(ctypes.c_void_p),512)
+            buf=ctypes.create_unicode_buffer(260)
+            for i in range(count):
+                if psapi.GetModuleBaseNameW(h,mods[i],buf,260):
+                    if buf.value.lower() in GAME_DLLS: found=True; break
+        kernel32.CloseHandle(h)
+        return found
+    except Exception:
+        return False
+
+
+CUSTOM_FILE=os.path.join(os.path.dirname(os.path.abspath(__file__)),"giochi-personalizzati.json")
+_custom={"t":0,"names":set()}
+def custom_games():
+    import time,json
+    if time.time()-_custom["t"]<10: return _custom["names"]
+    names=set()
+    try:
+        names={str(x).lower() for x in json.load(open(CUSTOM_FILE,encoding="utf-8"))}
+    except Exception: pass
+    _custom.update(t=time.time(),names=names)
+    return names
+def add_custom_game(exe_name):
+    import json
+    names=sorted(custom_games()|{exe_name.lower()})
+    json.dump(names,open(CUSTOM_FILE,"w",encoding="utf-8"),ensure_ascii=False,indent=1)
+    _custom.update(t=0,names=set(names))
+
+def classify(name, path, pid=None):
     low=name.lower(); plow=(path or "").lower()
     if low in SYSTEM or not low.endswith(".exe"): return None
     if low in LAUNCHERS: return ("Launcher", LAUNCHERS[low])
-    if any(h in plow for h in GAME_PATH_HINTS):
-        if any(w in low for w in HELPER_WORDS): return None
+    if low in KNOWN_GAMES: return ("Gioco", KNOWN_GAMES[low])
+    if low in custom_games(): return ("Gioco", name[:-4])
+    if low in NOT_GAMES: return None
+    if any(w in low for w in HELPER_WORDS): return None
+    if plow:
+        for root in library_roots():
+            if plow.startswith(root): return ("Gioco", name[:-4])
+        if any(h in plow for h in GAME_PATH_HINTS+MULTI_HINTS):
+            return ("Gioco", name[:-4])
+    if pid and pid==foreground_fullscreen_pid() and uses_game_graphics(pid):
         return ("Gioco", name[:-4])
     return None
 
@@ -212,6 +333,7 @@ class App(tk.Tk):
             variable=self.auto,font=("Segoe UI",11,"bold"),bg="#1b1e24",fg="#ffd23f",
             selectcolor="#2a2f3a",activebackground="#1b1e24",activeforeground="#ffd23f").pack(side="left",padx=8)
         ttk.Button(bar,text="Aggiorna elenco",command=self.refresh).pack(side="left",padx=4)
+        ttk.Button(bar,text="Aggiungi gioco...",command=self.aggiungi_gioco).pack(side="left",padx=4)
         ttk.Button(bar,text="Priorita ALTA ai selezionati",command=lambda:self.apply_selected(HIGH_PRIORITY_CLASS)).pack(side="left",padx=4)
         ttk.Button(bar,text="Ripristina Normale",command=lambda:self.apply_selected(NORMAL_PRIORITY_CLASS)).pack(side="left",padx=4)
         bar2=tk.Frame(self,bg="#1b1e24"); bar2.pack(pady=2)
@@ -290,7 +412,7 @@ class App(tk.Tk):
                 path=process_path(pid)
             elif low not in SYSTEM:
                 path=process_path(pid)
-            kind=classify(name,path)
+            kind=classify(name,path,pid)
             if kind:
                 found.append((kind[0],kind[1],name,pid,get_priority(pid),path))
         return sorted(found,key=lambda r:(r[0],r[1].lower()))
@@ -380,6 +502,17 @@ class App(tk.Tk):
         self.withdraw()
         self.write_log("Nascosto in background. Per uscire: tasto destro sull'icona vicino all'orologio > Esci.")
 
+
+    def aggiungi_gioco(self):
+        from tkinter import filedialog
+        p=filedialog.askopenfilename(title="Scegli l'eseguibile del gioco",filetypes=[("Programmi","*.exe")])
+        if not p: return
+        name=os.path.basename(p)
+        try:
+            add_custom_game(name)
+            self.write_log(f"Gioco aggiunto a mano: {name}. Da ora viene riconosciuto sempre.")
+        except Exception as e:
+            self.write_log(f"Non sono riuscito a salvare il gioco: {e}")
     def real_close(self):
         for pid,orig in list(self.changed.items()):
             set_priority(pid,orig)

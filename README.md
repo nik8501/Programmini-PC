@@ -22,12 +22,29 @@ prima di ogni azione e conferma prima di cancellare, installare o modificare.
 
 ### 🎮 Gestore Processi Gaming — `gestore-processi-gaming/`
 Riconosce i launcher gaming (Steam, Battle.net, Epic Games, EA App, Ubisoft
-Connect, GOG Galaxy, Riot, Xbox, Rockstar) e i giochi in esecuzione dalle loro
-cartelle tipiche, e imposta la priorità del processo su **Alta** (mai Tempo
-reale, che può bloccare Windows). Modalità Automatico, avvio con Windows in
-background vicino all'orologio con icona dedicata, clic per aprire e tasto
-destro per chiuderlo. Non tocca i processi di sistema e alla chiusura
-ripristina la priorità normale.
+Connect, GOG Galaxy, Riot, Xbox, Rockstar) e i giochi in esecuzione su
+qualsiasi PC e qualsiasi disco: legge le librerie reali di Steam ed Epic
+Games installate sul computer, riconosce le cartelle giochi in più lingue
+(GIOCHI, Games, Spiele, Jeux...), i nomi dei giochi conosciuti e i giochi
+standalone o modificati che vanno a schermo intero usando la grafica 3D
+(DirectX/Vulkan). Programmi di lavoro, grafica e audio a schermo intero non
+vengono scambiati per giochi. Con il pulsante "Aggiungi gioco..." si può
+aggiungere a mano qualsiasi eseguibile. Imposta la priorità del processo su
+**Alta** (mai Tempo reale, che può bloccare Windows). Modalità Automatico,
+avvio con Windows in background vicino all'orologio con icona dedicata, clic
+per aprire e tasto destro per chiuderlo. Non tocca i processi di sistema e
+alla chiusura ripristina la priorità normale.
+
+### 🚀 Boost Gaming — `boost-gaming/`
+Quando parte un gioco (riconosciuto come sopra, su qualsiasi PC e disco),
+attiva in automatico: timer di sistema a **0,50 ms**, piano energetico da
+Bilanciato a **Prestazioni elevate** e pausa ai soli programmi in background
+scelti dall'utente con le spunte (mai Steam e launcher, mai processi o
+servizi di Windows). Quando il gioco si chiude, tutto torna come prima:
+timer rilasciato, piano precedente ripristinato e programmi in pausa ripresi
+da dove erano. Icona dedicata vicino all'orologio, avvio con Windows in
+background, consumo minimo di CPU e memoria. La priorità Alta la fa il
+Gestore Processi Gaming, così le due app lavorano insieme senza doppioni.
 
 ### 🖥️ Test Schermo — `test-schermo/`
 Prove visive a tutto schermo per valutare lo schermo: scie e ghosting di un
