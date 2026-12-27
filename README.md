@@ -4,6 +4,14 @@ Raccolta di utility Python per Windows, con interfaccia grafica in italiano.
 Sono nate per uso personale: menu chiari, scelte sempre dell'utente, analisi
 prima di ogni azione e conferma prima di cancellare, installare o modificare.
 
+## Scarica tutto con un clic
+
+**[⬇️ Scarica il pacchetto completo (ZIP)](https://github.com/nik8501/Programmini-PC/archive/refs/heads/main.zip)**
+
+Scarica lo ZIP, estrailo in una cartella e apri il programma che ti serve
+con un doppio clic. In alternativa, da GitHub: pulsante verde **Code** →
+**Download ZIP**.
+
 ## Cosa serve per farli funzionare
 
 - **Windows 10 o 11**
