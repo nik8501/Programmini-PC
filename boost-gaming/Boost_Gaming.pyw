@@ -6,6 +6,14 @@
 - icona in background vicino all'orologio, avvio con Windows facoltativo
 La priorita Alta la fa il Gestore Processi Gaming, qui non viene toccata.
 """
+
+VERSION = "2.0.0"
+# Novita v2.0.0 (2026-12-27):
+# - riconoscimento universale dei giochi su qualsiasi PC/disco: librerie Steam/Epic
+#   lette dal computer, cartelle giochi multilingua, nomi conosciuti, giochi
+#   standalone/modificati a schermo intero con grafica 3D DirectX/Vulkan
+# - pulsante "Aggiungi gioco..." per aggiungere a mano qualsiasi eseguibile
+# - programmi di lavoro/grafica/audio a schermo intero non scambiati per giochi
 import tkinter as tk
 from tkinter import ttk, messagebox
 import ctypes
@@ -377,7 +385,7 @@ except Exception:
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Boost Gaming")
+        self.title(f"Boost Gaming v{VERSION}")
         self.geometry("760x620"); self.minsize(680,540)
         try: self.iconbitmap(icon_path())
         except Exception: pass
@@ -401,7 +409,7 @@ class App(tk.Tk):
             self.after(300,self.withdraw)
         self.after(500,self.tick)
         self.after(100,self.tray_poll)
-        self.write_log("Boost Gaming avviato. In attesa di un gioco...")
+        self.write_log(f"Boost Gaming v{VERSION} avviato. In attesa di un gioco...")
         self.write_log(f"Timer di sistema attuale: {self.timer.current_ms():.2f} ms")
 
     def load_config(self):

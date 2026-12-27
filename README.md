@@ -107,3 +107,16 @@ Per quello servono in più le librerie `pystray` e `Pillow`
 Puoi scaricare e usare questi programmi per uso personale.
 Non è consentito modificarli, ridistribuirli o pubblicarli altrove senza
 il permesso scritto dell'autore.
+
+## Novità
+
+### v2.0.0 — 27 dicembre 2026
+- **Boost Gaming** aggiunto alla raccolta: timer 0,50 ms, piano Prestazioni
+  elevate e pausa ai programmi scelti quando parte un gioco, con ripristino
+  completo a fine gioco. Non chiude processi o servizi di Windows.
+- **Gestore Processi Gaming e Boost Gaming**: riconoscimento universale dei
+  giochi su qualsiasi PC e disco (librerie Steam/Epic lette dal computer,
+  cartelle giochi multilingua, nomi conosciuti, giochi standalone o modificati
+  a schermo intero con grafica 3D) e pulsante "Aggiungi gioco..." per
+  aggiungere a mano qualsiasi eseguibile.
+- Icone dedicate vicino all'orologio per entrambe le app.

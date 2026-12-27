@@ -7,6 +7,14 @@ Alternativa semplice e sicura a Process Lasso:
 - ripristina la priorita normale quando vuoi o quando chiudi il programma
 Non tocca processi di sistema. Nessuna installazione, nessuna modifica permanente.
 """
+
+VERSION = "2.0.0"
+# Novita v2.0.0 (2026-12-27):
+# - riconoscimento universale dei giochi su qualsiasi PC/disco: librerie Steam/Epic
+#   lette dal computer, cartelle giochi multilingua, nomi conosciuti, giochi
+#   standalone/modificati a schermo intero con grafica 3D DirectX/Vulkan
+# - pulsante "Aggiungi gioco..." per aggiungere a mano qualsiasi eseguibile
+# - programmi di lavoro/grafica/audio a schermo intero non scambiati per giochi
 import tkinter as tk
 from tkinter import ttk, messagebox
 import ctypes
@@ -314,7 +322,7 @@ CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gestore-proce
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Gestore Processi Gaming - priorita alta per giochi e launcher")
+        self.title(f"Gestore Processi Gaming v{VERSION} - priorita alta per giochi e launcher")
         self.geometry("980x700"); self.minsize(900,620); self.configure(bg="#1b1e24")
         try: self.iconbitmap(icon_path())
         except Exception: pass
@@ -364,7 +372,7 @@ class App(tk.Tk):
             self.after(300,self.withdraw)
             self.write_log("Avviato con Windows: in background vicino all'orologio, Automatico attivo.")
         else:
-            self.write_log("Pronto. Premi Aggiorna elenco, oppure attiva Automatico.")
+            self.write_log(f"Gestore Processi Gaming v{VERSION} pronto. Premi Aggiorna elenco, oppure attiva Automatico.")
         self.refresh()
         self.after(3000,self.tick)
         self.after(100,self.tray_poll)
