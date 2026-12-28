@@ -1,6 +1,7 @@
-# Programmini PC
+# App portatili per PC
 
-Raccolta di utility Python per Windows, con interfaccia grafica in italiano.
+Raccolta di app e programmi portatili per Windows (nessuna installazione:
+si aprono con un doppio clic), con interfaccia grafica in italiano.
 Sono nate per uso personale: menu chiari, scelte sempre dell'utente, analisi
 prima di ogni azione e conferma prima di cancellare, installare o modificare.
 
@@ -101,7 +102,7 @@ Per quello servono in più le librerie `pystray` e `Pillow`
 
 ## Donazioni
 
-Questi programmini sono nati per risolvere problemi veri sul mio PC, e li
+Queste app sono nate per risolvere problemi veri sul mio PC, e li
 condivido gratis con chiunque ne abbia bisogno, senza obbligo per nessuno.
 
 Se li hai provati e ti sono serviti davvero, se il tuo PC ora va meglio, se
