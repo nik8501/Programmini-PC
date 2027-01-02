@@ -143,6 +143,28 @@ nella finestra; per il collegamento sul Desktop apri
 Proprietà → Cambia icona… → Sfoglia e scegli
 `icona-network-optimizer.ico`.
 
+### 🔁 Riavvio / Spegnimento PC — `riavvio-spegnimento-pc/`
+Riavvio e spegnimento moderni con **conto alla rovescia grande al centro
+dello schermo**: apri `Riavvio_PC.bat` o `Spegnimento_PC.bat`, scegli
+3/5/10/30/60 secondi e conferma. Durante il countdown vedi numero enorme,
+anello e barra di avanzamento, con pulsanti **ANNULLA** ed **Esegui ora**
+(Esc annulla). Aprire l'app o un `.bat` non fa nulla da solo: nessuna
+azione senza la tua conferma.
+
+⚠️ **Salva sempre il lavoro prima**: l'opzione «Chiudi forzatamente le
+app» è attiva di default e chiude i programmi aperti senza chiedere di
+salvare. Se la togli, un programma con lavoro non salvato può bloccare
+riavvio o spegnimento.
+
+Requisiti: Windows 10/11 e **Python 3.9+** da
+[python.org](https://www.python.org/downloads/) spuntando «Add python.exe
+to PATH»; nessuna libreria esterna e nessun privilegio di amministratore.
+Tieni `.bat` e app `.pyw` nella stessa cartella. Per i collegamenti
+sul Desktop con icona dedicata esegui una volta
+`Crea_Collegamenti_Riavvio_Spegnimento.pyw`: le icone sono incorporate
+nel file e vengono create automaticamente accanto all'app, senza file
+`.ico` separati da scaricare.
+
 ### ⏱️ TimerResolution Gaming
 Il programmino che imposta la risoluzione del timer di sistema Windows a
 0,50 ms per il gaming, con icona nell'area di notifica, vive nel suo
@@ -183,6 +205,19 @@ Non è consentito modificarli, ridistribuirli o pubblicarli altrove senza
 il permesso scritto dell'autore.
 
 ## Novità
+
+### Riavvio / Spegnimento PC v1.0.0 — 2 gennaio 2027
+- Nuova app **Riavvio / Spegnimento PC** in `riavvio-spegnimento-pc/`:
+  conto alla rovescia grande al centro dello schermo (3/5/10/30/60
+  secondi), conferma iniziale, **ANNULLA** ed **Esegui ora**, Esc per
+  annullare.
+- `Riavvio_PC.bat` e `Spegnimento_PC.bat` aprono direttamente la
+  schermata giusta; icone dedicate incorporate in
+  `Crea_Collegamenti_Riavvio_Spegnimento.pyw`, che le crea accanto
+  all'app prima dei collegamenti Desktop, senza `.ico` separati.
+- Avviso ben visibile: salvare il lavoro prima, perché la chiusura
+  forzata delle app è attiva di default. Richiede Python 3.9+, nessun
+  privilegio di amministratore.
 
 ### Network Optimizer v1.3.3 — 2 gennaio 2027
 - Nuova app **Network Optimizer** in `network-optimizer/`: profili Fibra
