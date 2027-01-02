@@ -112,6 +112,37 @@ selezionabili una per voce, pulizia solo delle voci spuntate, controllo dei
 programmi all'avvio con consigli (mai disattivati in automatico) e sezione
 "Potenzia il PC" con extra sicuri e reversibili.
 
+### 🌐 Network Optimizer — `network-optimizer/`
+Ottimizzazione rete per gaming multiplayer su Windows 11, con profili
+separati per tipo di linea: **Fibra FTTH 1 Gbps Ethernet**, **Fibra FTTH
+2,5 Gbps Ethernet**, **FTTC/VDSL Ethernet**, **Wi-Fi Gaming** (per
+portatile) e **Default Windows 11**. Obiettivo: latenza bassa, jitter e
+perdita pacchetti minimi, pacchetti piccoli immediati; niente tweak solo
+banda che aumentano il bufferbloat, niente disattivazione di sicurezza,
+IPv6 o MTU a caso.
+
+Chi usa quale profilo: fibra fino a 1 Gbps via cavo → Fibra 1 Gbps;
+fibra 2,5 Gbps con scheda Ethernet 2.5GbE → Fibra 2,5 Gbps; linea rame
+FTTC/VDSL via cavo → FTTC; portatile senza cavo → Wi-Fi Gaming;
+valori standard Microsoft → Default. Scegli sempre il profilo giusto per
+la tua linea: per il multiplayer il cavo Ethernet resta preferito al Wi-Fi.
+
+Prima di applicare un profilo l'app crea un **backup del registro**
+(file `.reg` + valori precedenti in `backup-rete/`) e chiede conferma;
+log onesto con successi ed errori veri. Il pulsante **«Verifica tweak
+applicati»** controlla in sola lettura i valori reali di Windows e mostra
+atteso/trovato per ogni voce: se non ci sono tweak diversi, il profilo è
+completo per i controlli verificabili e non serve riapplicarlo. Ping live
+con media, jitter, massimo e pacchetti persi verso DNS e server gaming EU.
+
+Requisiti: Windows 11, Python 3.9+, **privilegi di amministratore** e
+**riavvio del PC** dopo l'applicazione di un profilo. Icona dedicata
+nella finestra; per il collegamento sul Desktop apri
+`network-optimizer/Crea_Icona_Network_Optimizer.pyw` e premi
+**«Crea icona in questa cartella»**, poi tasto destro sul collegamento →
+Proprietà → Cambia icona… → Sfoglia e scegli
+`icona-network-optimizer.ico`.
+
 ### ⏱️ TimerResolution Gaming
 Il programmino che imposta la risoluzione del timer di sistema Windows a
 0,50 ms per il gaming, con icona nell'area di notifica, vive nel suo
@@ -152,6 +183,18 @@ Non è consentito modificarli, ridistribuirli o pubblicarli altrove senza
 il permesso scritto dell'autore.
 
 ## Novità
+
+### Network Optimizer v1.3.3 — 2 gennaio 2027
+- Nuova app **Network Optimizer** in `network-optimizer/`: profili Fibra
+  FTTH 1 Gbps, Fibra FTTH 2,5 Gbps, FTTC/VDSL, Wi-Fi Gaming e Default
+  Windows 11 per gaming multiplayer fluido.
+- Backup registro `.reg` + valori precedenti prima di ogni profilo,
+  conferma, log onesto e **verifica tweak in sola lettura** con
+  atteso/trovato: 0 tweak diversi = profilo completo per i controlli
+  verificabili, senza suggerire riapplicazioni inutili.
+- Ping live con jitter e pacchetti persi, adapter reali selezionabili,
+  icona dedicata e `Crea_Icona_Network_Optimizer.pyw` per il collegamento
+  Desktop. Richiede amministratore e riavvio dopo l'applicazione.
 
 ### Icone PC fisso e Suite v2.1.1 — 2 gennaio 2027
 - **PC Cleaner Sicuro v1.0.1, PC Repair Sicuro v1.0.1 e PC Update Driver
