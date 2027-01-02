@@ -27,6 +27,9 @@ import webbrowser
 import xml.etree.ElementTree as ET
 from tkinter import messagebox, ttk
 
+APP_VERSION = "2.1.0"
+IGNORED_CONFIG_NAME = "pc-update-driver-suite-ignorati.json"
+
 ASUS_URL = ("https://www.asus.com/supportonly/"
             "rog%20strix%20z390-e%20gaming/helpdesk_download/")
 NVIDIA_APP_URL = "https://www.nvidia.com/en-us/software/nvidia-app/"
@@ -746,13 +749,74 @@ def winget_install(item):
     return r.returncode, tail
 
 
+def ignored_config_path():
+    """File degli aggiornamenti programma ignorati, accanto all'app."""
+    try:
+        folder = os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        folder = os.getcwd()
+    return os.path.join(folder, IGNORED_CONFIG_NAME)
+
+
+def load_ignored_updates(path=None):
+    """Legge gli ignorati: {id winget: {name, ignored_at}}.
+
+    File assente o illeggibile = nessun ignorato, senza bloccare l'app.
+    """
+    path = path or ignored_config_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    ignored = {}
+    entries = data.get("ignored", []) if isinstance(data, dict) else data
+    if isinstance(entries, dict):
+        entries = [{"id": k, **(v if isinstance(v, dict) else {})}
+                   for k, v in entries.items()]
+    if not isinstance(entries, list):
+        return {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        pid = str(entry.get("id") or "").strip()
+        if pid:
+            ignored[pid] = {
+                "name": str(entry.get("name") or pid),
+                "ignored_at": str(entry.get("ignored_at") or ""),
+            }
+    return ignored
+
+
+def save_ignored_updates(ignored, path=None):
+    """Salva gli ignorati; solleva OSError se la cartella non e' scrivibile."""
+    path = path or ignored_config_path()
+    entries = [{"id": pid, "name": info.get("name") or pid,
+                "ignored_at": info.get("ignored_at") or ""}
+               for pid, info in sorted(ignored.items())]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"ignored": entries}, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+    return path
+
+
+def filter_ignored_updates(items, ignored):
+    """Divide gli aggiornamenti winget in visibili e ignorati dall'utente."""
+    visible, hidden = [], []
+    for item in items:
+        (hidden if item.get("id") in ignored else visible).append(item)
+    return visible, hidden
+
+
 # ---------------------------------------------------------------------------
 # Interfaccia
 # ---------------------------------------------------------------------------
 class SuiteApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PC Update & Driver Suite Sicura")
+        self.title(f"PC Update & Driver Suite Sicura v{APP_VERSION}")
         self.geometry("1180x840")
         self.minsize(960, 680)
         self.busy = False
@@ -760,12 +824,14 @@ class SuiteApp(tk.Tk):
         self.wu_data = {}
         self.hw_data = {}
         self.prog_data = {}
+        self.prog_ignored = load_ignored_updates()
         self.latest_driver = {}
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._drain_log)
         state = "amministratore" if is_admin() else "utente normale"
-        log(f"Avviata come {state}. Nessuna scansione automatica: "
+        log(f"PC Update & Driver Suite Sicura v{APP_VERSION} avviata "
+            f"come {state}. Nessuna scansione automatica: "
             "premi tu i pulsanti di ricerca.")
         log("Per installare aggiornamenti Windows e driver serve "
             "l'amministratore.")
@@ -804,7 +870,7 @@ class SuiteApp(tk.Tk):
 
         hdr = tk.Frame(self, bg=bg)
         hdr.pack(fill="x", padx=12, pady=(10, 2))
-        tk.Label(hdr, text="PC Update & Driver Suite Sicura",
+        tk.Label(hdr, text=f"PC Update & Driver Suite Sicura v{APP_VERSION}",
                  font=("Segoe UI", 14, "bold"), bg=bg, fg=fg).pack(side="left")
         state = "● Amministratore" if is_admin() else "● Utente normale"
         tk.Label(hdr, text=state, font=("Segoe UI", 9), bg=bg,
@@ -986,10 +1052,20 @@ class SuiteApp(tk.Tk):
                   "Safe.TButton").pack(side=tk.LEFT, padx=(0, 6))
         self._btn(bar, "⬇ Aggiorna selezionati", self._prog_install,
                   "Danger.TButton").pack(side=tk.LEFT, padx=6)
+        self._btn(bar, "🚫 Ignora aggiornamento selezionato",
+                  self._prog_ignore_selected).pack(side=tk.LEFT, padx=6)
+        self.prog_ignored_btn = self._btn(
+            bar, "Aggiornamenti ignorati (0)", self._prog_show_ignored)
+        self.prog_ignored_btn.pack(side=tk.LEFT, padx=6)
+        self._prog_refresh_ignored_label()
         ttk.Label(frame,
                   text="Solo programmi realmente installati in questo PC, "
                        "tramite winget di Microsoft. Nessuna installazione "
-                       "automatica: scegli tu."
+                       "automatica: scegli tu. Con «Ignora aggiornamento» "
+                       "un programma non viene piu' proposto in questa app "
+                       "finche' non lo ripristini; non viene disinstallato "
+                       "e gli aggiornamenti manuali fuori dall'app restano "
+                       "possibili."
                   ).grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.prog_tree, vsb = self._tree(
             frame, ("Programma", "Versione attuale", "Nuova versione", "ID"),
@@ -1483,22 +1559,172 @@ class SuiteApp(tk.Tk):
                     "app» (App Installer) di Microsoft e installalo. "
                     "Poi riapri questo programma."))
                 return
+            visible, hidden = filter_ignored_updates(
+                items, self.prog_ignored)
             def apply():
                 self.prog_data.clear()
                 self.prog_tree.delete(*self.prog_tree.get_children())
-                for it in items:
+                for it in visible:
                     iid = self.prog_tree.insert("", tk.END, values=(
                         it["name"], it["current"], it["available"], it["id"]))
                     it["_iid"] = iid
                     self.prog_data[iid] = it
-                if items:
-                    log(f"Trovati aggiornamenti per {len(items)} programmi "
+                if visible:
+                    log(f"Trovati aggiornamenti per {len(visible)} programmi "
                         "installati. Seleziona quelli da aggiornare.")
                 else:
-                    log("Nessun aggiornamento disponibile per i programmi "
+                    log("Nessun aggiornamento da proporre per i programmi "
                         "installati (tra quelli gestiti da winget).")
+                if hidden:
+                    names = ", ".join(it["name"] for it in hidden)
+                    log(f"Aggiornamenti ignorati da te e non proposti: "
+                        f"{len(hidden)} ({names}). Puoi ripristinarli dal "
+                        "pulsante «Aggiornamenti ignorati».")
+                self._prog_refresh_ignored_label()
             self.after(0, apply)
         self._run_worker("Ricerca aggiornamenti programmi…", fn)
+
+    def _prog_refresh_ignored_label(self):
+        btn = getattr(self, "prog_ignored_btn", None)
+        if btn is not None:
+            btn.configure(
+                text=f"Aggiornamenti ignorati ({len(self.prog_ignored)})")
+
+    def _prog_save_ignored(self):
+        """Salva gli ignorati; True se riuscito, altrimenti avvisa."""
+        try:
+            save_ignored_updates(self.prog_ignored)
+            return True
+        except OSError as e:
+            messagebox.showerror(
+                "Impossibile salvare gli aggiornamenti ignorati",
+                "Non riesco a scrivere il file degli aggiornamenti "
+                f"ignorati accanto all'app:\n{ignored_config_path()}\n\n"
+                f"Errore: {e}\n\nSposta l'app in una cartella dove puoi "
+                "scrivere (per esempio Documenti o Desktop) e riprova. "
+                "Niente e' stato modificato.")
+            log("Salvataggio aggiornamenti ignorati non riuscito: "
+                f"{e}. Niente modificato.")
+            return False
+
+    def _prog_ignore_selected(self):
+        if self.busy:
+            return
+        selected = [(i, self.prog_data[i])
+                    for i in self.prog_tree.selection()
+                    if i in self.prog_data]
+        if not selected:
+            messagebox.showinfo(
+                "Info", "Seleziona prima il programma da ignorare "
+                        "nell'elenco.")
+            return
+        lines = "\n".join(
+            f"• {it['name']} ({it['id']}): "
+            f"{it['current']} → {it['available']}"
+            for _iid, it in selected)
+        if not messagebox.askyesno(
+                "Ignora aggiornamento",
+                "Questi aggiornamenti non verranno piu' proposti in "
+                "questa app finche' non li ripristini dal pulsante "
+                f"«Aggiornamenti ignorati»:\n\n{lines}\n\n"
+                "Il programma NON viene disinstallato e potrai sempre "
+                "aggiornarlo a mano fuori da questa app.\n\nProcedere?"):
+            log("Ignora aggiornamento annullato da te.")
+            return
+        backup = dict(self.prog_ignored)
+        for _iid, it in selected:
+            self.prog_ignored[it["id"]] = {
+                "name": it["name"],
+                "ignored_at": datetime.datetime.now().isoformat(
+                    timespec="seconds"),
+            }
+        if not self._prog_save_ignored():
+            self.prog_ignored = backup
+            return
+        for iid, it in selected:
+            self.prog_data.pop(iid, None)
+            if self.prog_tree.exists(iid):
+                self.prog_tree.delete(iid)
+            log(f"Aggiornamento ignorato da te: {it['name']} ({it['id']}). "
+                "Non verra' piu' proposto finche' non lo ripristini.")
+        self._prog_refresh_ignored_label()
+
+    def _prog_show_ignored(self):
+        if self.busy:
+            return
+        win = tk.Toplevel(self)
+        win.title("Aggiornamenti ignorati")
+        win.geometry("720x420")
+        win.minsize(560, 320)
+        win.transient(self)
+        ttk.Label(
+            win, text="Aggiornamenti che hai scelto di ignorare in questa "
+                      "app. Ripristina quelli che vuoi vedere di nuovo "
+                      "nella ricerca programmi.",
+            wraplength=680, justify="left").pack(
+                anchor="w", padx=12, pady=(12, 6))
+        tree, vsb = self._tree(
+            win, ("Programma", "ID", "Ignorato il"), (300, 240, 150))
+        tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True,
+                  padx=(12, 0), pady=6)
+        vsb.pack(side=tk.LEFT, fill=tk.Y, pady=6)
+        rows = {}
+
+        def fill():
+            rows.clear()
+            tree.delete(*tree.get_children())
+            for pid, info in sorted(
+                    self.prog_ignored.items(),
+                    key=lambda kv: kv[1].get("name", "").lower()):
+                iid = tree.insert("", tk.END, values=(
+                    info.get("name") or pid, pid,
+                    (info.get("ignored_at") or "")[:10] or "—"))
+                rows[iid] = pid
+            self._prog_refresh_ignored_label()
+
+        def restore(pids):
+            if not pids:
+                messagebox.showinfo(
+                    "Info", "Seleziona almeno un aggiornamento ignorato "
+                            "da ripristinare.", parent=win)
+                return
+            names = ", ".join(
+                self.prog_ignored[pid].get("name") or pid for pid in pids)
+            if not messagebox.askyesno(
+                    "Ripristina aggiornamenti ignorati",
+                    "Questi aggiornamenti torneranno a essere proposti "
+                    f"nella ricerca programmi:\n\n{names}\n\nProcedere?",
+                    parent=win):
+                return
+            backup = dict(self.prog_ignored)
+            for pid in pids:
+                self.prog_ignored.pop(pid, None)
+            if not self._prog_save_ignored():
+                self.prog_ignored = backup
+                return
+            for pid in pids:
+                log(f"Aggiornamento ripristinato: {pid}. Premi «Cerca "
+                    "aggiornamenti programmi» per vederlo di nuovo.")
+            fill()
+
+        bar = ttk.Frame(win)
+        bar.pack(side=tk.BOTTOM, fill="x", padx=12, pady=10)
+        ttk.Button(
+            bar, text="↩ Ripristina selezionato",
+            command=lambda: restore(
+                [rows[i] for i in tree.selection() if i in rows])
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            bar, text="↩ Ripristina tutti",
+            command=lambda: restore(list(self.prog_ignored))
+        ).pack(side=tk.LEFT, padx=6)
+        ttk.Button(bar, text="Chiudi", command=win.destroy).pack(
+            side=tk.RIGHT)
+        fill()
+        if not self.prog_ignored:
+            ttk.Label(
+                win, text="Nessun aggiornamento ignorato per ora.").pack(
+                    anchor="w", padx=12, pady=(0, 8))
 
     def _prog_install(self):
         if self.busy:

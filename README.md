@@ -83,6 +83,13 @@ poi cerca i driver proposti da Windows Update mostrando versione installata e
 proposta con entrambe le date, senza campi vuoti e senza proporre come nuovi
 i file di riconoscimento chipset con data fittizia 1968. Aggiornamenti dei
 programmi installati tramite winget, scelti e confermati uno alla volta.
+Con **«Ignora aggiornamento selezionato»** puoi non farti più proporre un
+aggiornamento che non vuoi (per esempio un software vecchio che deve restare
+così per un dispositivo datato, o un doppione segnalato da winget): la scelta
+è salvata nel file `pc-update-driver-suite-ignorati.json` accanto all'app,
+non disinstalla niente e non blocca gli aggiornamenti manuali fuori dall'app.
+Dal pulsante **«Aggiornamenti ignorati»** vedi l'elenco e ripristini uno o
+tutti gli aggiornamenti quando vuoi.
 La versione per PC fisso include la scheda GPU NVIDIA e il pulsante per la
 pagina ufficiale della scheda madre ASUS ROG; quella portatile la scheda GPU
 AMD e la pagina ufficiale AMD.
@@ -133,6 +140,16 @@ Non è consentito modificarli, ridistribuirli o pubblicarli altrove senza
 il permesso scritto dell'autore.
 
 ## Novità
+
+### v2.1.0 — 2 gennaio 2027
+- **PC Update Driver Suite (PC fisso)**: nuova funzione **«Ignora
+  aggiornamento»** nella scheda Programmi. Seleziona un aggiornamento winget
+  che non vuoi e non ti verrà più proposto in questa app finché non lo
+  ripristini; la scelta è salvata in
+  `pc-update-driver-suite-ignorati.json` accanto all'app. Pulsante
+  «Aggiornamenti ignorati» con elenco, conteggio e ripristino di uno o tutti.
+  Nessuna installazione automatica e nessun programma viene ignorato per
+  tutti: decide sempre l'utente.
 
 ### v2.0.0 — 27 dicembre 2026
 - **Boost Gaming** aggiunto alla raccolta: timer 0,50 ms, piano Prestazioni
