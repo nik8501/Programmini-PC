@@ -94,6 +94,18 @@ La versione per PC fisso include la scheda GPU NVIDIA e il pulsante per la
 pagina ufficiale della scheda madre ASUS ROG; quella portatile la scheda GPU
 AMD e la pagina ufficiale AMD.
 
+### 🎨 Icone per i collegamenti PC fisso — `pc-fisso/Crea_Icone_PC_Fisso.pyw`
+PC Cleaner Sicuro, PC Repair Sicuro e PC Update Driver Suite hanno ora
+un'icona dedicata nella finestra e nella barra applicazioni. Per mettere la
+stessa icona anche ai collegamenti sul Desktop: scarica il pacchetto
+completo ZIP, estrailo, apri `pc-fisso/Crea_Icone_PC_Fisso.pyw` e premi
+**«Crea le 3 icone in questa cartella»**. Vengono creati
+`icona-pc-cleaner.ico`, `icona-pc-repair.ico` e
+`icona-pc-update-driver-suite.ico` accanto al file, senza installazione.
+Poi, per ogni collegamento: tasto destro → **Proprietà** → **Cambia
+icona…** → **Sfoglia** e scegli il file `.ico` dell'app. Tieni le icone
+nella stessa cartella delle app, così i collegamenti non le perdono.
+
 ### 🧺 Pulizia PC Portatile — `pulizia-portatile/`
 Prima versione della pulizia per portatile: analisi con righe grandi
 selezionabili una per voce, pulizia solo delle voci spuntate, controllo dei
@@ -140,6 +152,16 @@ Non è consentito modificarli, ridistribuirli o pubblicarli altrove senza
 il permesso scritto dell'autore.
 
 ## Novità
+
+### Icone PC fisso e Suite v2.1.1 — 2 gennaio 2027
+- **PC Cleaner Sicuro v1.0.1, PC Repair Sicuro v1.0.1 e PC Update Driver
+  Suite v2.1.1 (PC fisso)**: icona dedicata incorporata nella finestra e
+  nella barra applicazioni, senza file esterni e senza cambiare le
+  funzioni delle app.
+- Nuova app portatile **`Crea_Icone_PC_Fisso.pyw`** nella cartella
+  `pc-fisso/`: con un pulsante crea le 3 icone `.ico` per i collegamenti
+  Windows nella stessa cartella, così sono incluse nel pacchetto completo
+  ZIP senza installazione.
 
 ### v2.1.0 — 2 gennaio 2027
 - **PC Update Driver Suite (PC fisso)**: nuova funzione **«Ignora
